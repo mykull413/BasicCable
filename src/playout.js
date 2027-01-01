@@ -42,6 +42,7 @@ const LAG_WARN_SECONDS = 2; // this far behind real time, players are eating int
 const LAG_LOG_MS = 60000; // and repeat it this often while it lasts
 const LAG_RATE_MS = 30000; // the production speed in those warnings is measured over about this long
 const longGop = new Map(); // stream url -> when it was found to need re-encoding (so a resume re-encodes too)
+const replayLongGop = new Map(); // the same, found by a catch-up stream: the live channel may never get to that spot
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const RETIME_MS = 3000; // a program starting this far off its guide time moves the guide
 const MAX_LATE_RETIME_MS = 5 * 60 * 1000; // a later start than this joins the program part-way instead
@@ -224,6 +225,9 @@ export class ChannelRunner {
 
   bufferWanted() { return store.getSettings().bufferSeconds; }
 
+  /** How much of a read-ahead burst to keep for video that has to be re-encoded. */
+  encodeBurst(burst) { return burst; }
+
   /**
    * How far ahead to read for a file: the Buffer setting, less when a file's bitrate would take more than its
    * share of HLS_DIR. `max` keeps it shorter still, for what goes stale in a buffer.
@@ -379,7 +383,7 @@ export class ChannelRunner {
       // Each run goes by the guide as it is now: the slot may have been resized since the last one.
       item = store.get('SELECT * FROM epg WHERE id = ?', item.id) || item;
       const { cand, info } = prep;
-      if (longGop.has(cand.url)) transcode = true;
+      if (longGop.has(cand.url) || (this.replay && replayLongGop.has(cand.url))) transcode = true;
       // A catch-up stream starts every program after the first at its beginning, whatever the wait for it cost.
       if (this.replay && attempt === 0 && following && this.resume?.itemId !== item.id) this.rebase(item.start);
       // Normally the live position. After a mid-program drop, where it stopped (nothing gets skipped; the end is
@@ -453,7 +457,8 @@ export class ChannelRunner {
       const saver = setInterval(() => this.saveState(item, cand, info, startAt + (this.contentTotal - contentAtStart), transcode), STATE_SAVE_MS);
       let produced;
       try {
-        produced = await this.runFfmpeg(this.mainArgs(cand, info, channel, startAt, runLimit, subs, { transcode, burst, overlay }),
+        produced = await this.runFfmpeg(this.mainArgs(cand, info, channel, startAt, runLimit, subs,
+          { transcode, burst: transcode || overlay || subs?.delivery === 'burn' ? this.encodeBurst(burst) : burst, overlay }),
           { vtt: subs?.delivery === 'vtt', maxSegment: copying ? LONG_SEGMENT_SECONDS : 0,
             mode: `${copying ? 'copying' : 're-encoding'} the video${subs?.delivery === 'vtt' ? `, subtitles ${ownSubs ? 'on their own connection' : 'in the same read'}` : ''}` });
       } finally {
@@ -463,8 +468,9 @@ export class ChannelRunner {
       if (produced.longSegment && !this.skipRequested) {
         // Keyframes too far apart to copy: carry on from the start of the long segment (it was thrown away
         // before anyone saw it) with the video re-encoded to a keyframe every 2s.
-        longGop.set(cand.url, Date.now());
-        if (longGop.size > 200) longGop.delete(longGop.keys().next().value);
+        const found = this.replay ? replayLongGop : longGop;
+        found.set(cand.url, Date.now());
+        if (found.size > 200) found.delete(found.keys().next().value);
         this.resume = { itemId: item.id, at: startAt + produced.seconds };
         transcode = true;
         log.info(`channel ${channel.number}: ${itemLabel(item)} has keyframes at least ${Math.round(produced.longSegment)}s apart; re-encoding the video from ${Math.round(startAt + produced.seconds)}s`);

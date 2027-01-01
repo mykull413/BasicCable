@@ -401,7 +401,7 @@ Turn on **Rewind and start over in IPTV players** in Settings, then reload the p
 
 - The playlist marks each channel with `catchup="default"` and a link the player fills in with the moment it wants. Generated channels have nothing to go back to, so they aren't marked.
 - Going back opens a stream for that device alone, which starts at that moment in the guide and carries on from there. The live channel and its other viewers aren't affected. Commercial breaks that have already aired are left out.
-- It takes as long as tuning in to a channel. Jumping within what has been made already is quicker. What was made is kept until you stop watching, up to a quarter of the free space in `HLS_DIR`.
+- It takes as long as tuning in to a channel. Video that has to be re-encoded can use a lot of CPU for up to half a minute after each jump, while the first minute is made. Jumping within what has been made already is quicker. What was made is kept until you stop watching, up to a quarter of the free space in `HLS_DIR`.
 - Each one is an ffmpeg process and a debrid connection of its own, and four can run at once. It stops when that device goes back to live TV, or after 5 minutes without a request.
 
 ## MCP server

@@ -17,7 +17,8 @@ import { ChannelRunner, bufferSpace, ffmpegCaps, leaveLive } from './playout.js'
 
 export const CATCHUP_DAYS = 1; // how far back players may go; the guide itself keeps 48 hours
 const MAX_BACK_MS = 48 * 3600e3;
-const AHEAD_SECONDS = 300; // made ahead at least, so short skips forward are ready
+const AHEAD_SECONDS = 300; // made ahead at least, so short skips forward are ready...
+const ENCODE_AHEAD_SECONDS = 60; // ...but re-encoding that much at full speed on every jump would tie up the CPU
 // A player joining a live playlist starts about three segments from its end, so a replay opens with about that much:
 // the moment asked for is then where it starts, also on players that ignore EXT-X-START.
 const OPENING_SECONDS = 12;
@@ -61,6 +62,8 @@ export class ReplayRunner extends ChannelRunner {
     const set = super.bufferWanted();
     return set > 0 ? Math.max(set, AHEAD_SECONDS) : set;
   }
+
+  encodeBurst(burst) { return Math.min(burst, Math.max(4, ENCODE_AHEAD_SECONDS - this.leadSeconds())); }
 
   /** Content position of the viewer, had they watched without a pause since opening this view. */
   position() {
