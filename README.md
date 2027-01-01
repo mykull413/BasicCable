@@ -22,6 +22,7 @@ Each channel has a guide that runs on the real clock. Open a channel in Stremio 
 - **HDR**: *Prefer HDR* picks HDR10, HDR10+ or HLG over SDR, and *Prefer HDR10* puts HDR10/HDR10+ first. Neither one gives up resolution for HDR. With *Avoid Dolby Vision-only releases* ticked, a Dolby Vision file without an HDR10 layer doesn't count as HDR. With that and *Prefer HDR10* both ticked, a file that has both plays as plain HDR10: its Dolby Vision data is removed on the way.
 - **No-repeat window**: a channel won't air the same episode or movie again within 3 days, or whatever window you set. Each channel keeps 90 days of history, shown in the channel editor. If every choice is a repeat (a small pool), the one shown longest ago plays. Episodes that were cut short don't count.
 - **Two-part episodes together**: optionally, multi-part stories air back to back and in order, even on channels with shuffled or random episodes. See [Two-part episodes](#two-part-episodes).
+- **Short episodes in pairs**: optionally, shows with episodes of 15 minutes or less air two at a time, like a half-hour block on TV. See [Short episodes](#short-episodes).
 - **A guide that learns**: programs are planned with the real lengths of their files once they've been played, and a file holding two episodes (`S07E25E26`) airs once as both. See [Scheduling details](#scheduling-details).
 - **Commercial breaks**: upload your own old commercials, bumpers and promos into bundles ("2000s Kids", "Adult Swim Bumps") and play 1–3 of them between programs. See [Commercials](#commercials).
 - **"Up next" box**: optionally, during a program's last minute, a box in the corner shows the next two programs. See [Up next box](#up-next-box).
@@ -160,6 +161,16 @@ With **Keep two-part episodes together** ticked on a channel (MCP: `keep_parts_t
 - Random and shuffled channels start a story at its first part, and its other parts follow straight after, before the channel goes back to its usual order. A part 2 with no part 1 before it is an ordinary episode.
 - Later parts air even inside the no-repeat window, since part 1 was just picked under it. A part cut off by a time slot airs again in full later, and the rest of its story waits for it.
 - Some shows have long stories. *Star Wars: The Clone Wars* numbers most episodes as parts of 2- to 5-episode arcs, so a channel full of it gets runs of an hour or two of one arc.
+
+Turning it on or off replans that channel's guide.
+
+### Short episodes
+
+With **Play short episodes in pairs** ticked on a channel (MCP: `pair_short_episodes`), a show whose episodes run 15 minutes or less airs two of them back to back before the channel moves on:
+
+- An episode counts as short by the real length of its file once that's known, or by the show's other files. Before any of its files has been checked, Cinemeta's runtime decides, unless it's under 5 minutes: some half-hour shows are listed as 1 minute.
+- The second episode is the one the channel would play next from that show. Each keeps its own place in the guide.
+- An episode airs on its own when the second one would be a repeat or wouldn't fit before a time slot.
 
 Turning it on or off replans that channel's guide.
 

@@ -14,6 +14,9 @@ const DAY = 24 * HOUR;
 // instead of starting something that would be cut off.
 const ABSORB_GAP = 10 * MIN;
 const DEFAULT_RUNTIME = { series: 30, movie: 120 };
+// With short episodes paired: an episode up to this long is short, and two of them share a block.
+const SHORT_EPISODE_MINUTES = 15;
+const MIN_RUNTIME = 5; // Cinemeta lists some half-hour shows as 1 minute; below this it isn't taken at its word
 
 // ---------------------------------------------------------------------------
 // Content resolution: sources/slot content -> playable "shows" with episode lists
@@ -165,6 +168,7 @@ class Planner {
     this.shown = shown; // video id -> when it last aired (or is planned to) in full
     this.noRepeatMs = noRepeatMs;
     this.rows = [];
+    this.saved = []; // the last rows already in the guide, oldest first
   }
 
   /** Skipped for now as unplayable, unless everything is (then the guide still gets filled; see pickFrom). */
@@ -287,13 +291,45 @@ class Planner {
     return { entry, video: ep, duration: this.durationOf(entry, ep), repeat: false, lastShown: this.shown.get(ep.id) ?? 0 };
   }
 
+  /**
+   * About a quarter of an hour or less. By the episode's own file, else the show's usual length, else the longest
+   * of the few files seen so far; only with none of those by Cinemeta's runtime, when it is a believable one.
+   */
+  isShort(entry, videoId) {
+    if (this.groupOf(entry, videoId)) return false; // several episodes in one file already
+    const files = [...(entry.files?.values() ?? [])].filter((f) => !f.covers).map((f) => f.seconds);
+    const seconds = entry.files?.get(videoId)?.seconds ?? entry.typical ?? (files.length ? Math.max(...files) : null);
+    if (seconds) return seconds <= SHORT_EPISODE_MINUTES * 60;
+    return entry.runtime >= MIN_RUNTIME && entry.runtime <= SHORT_EPISODE_MINUTES;
+  }
+
+  /**
+   * With short episodes paired: another episode of the show that was just planned (or is the last saved row), when
+   * that was a short one without a partner yet and another short one fits. Never a repeat just to make a pair.
+   */
+  partner(entries, order, remaining, at) {
+    if (!this.channel.options?.pairShortEpisodes) return null;
+    const prev = this.previousRow();
+    if (!prev || prev.type !== 'series' || prev.truncated || prev.end !== at) return null;
+    const entry = entries.find((e) => e.id === prev.meta_id);
+    if (!entry?.episodes || !this.isShort(entry, prev.video_id)) return null;
+    // An even number of this show in a row is all pairs.
+    const before = [...this.saved, ...this.rows];
+    let run = 0;
+    while (run < before.length && before[before.length - 1 - run].meta_id === entry.id) run++;
+    if (run % 2 === 0) return null;
+    const cand = this.candidate(entry, order, at);
+    return cand && !cand.repeat && cand.duration <= remaining && this.isShort(entry, cand.video.id) ? cand : null;
+  }
+
   /** Choose from several titles to start at `at`. mode: shuffle | sequential | random */
   pickFrom(titles, mode, remaining, poolKey, at) {
     // Once each: a show can be in the pool by itself and again through a wildcard.
     const entries = [...new Set(titles.map((t) => t.id))].map((id) => this.lib.get(id)).filter(Boolean);
     if (!entries.length) return null;
-    const part = this.continuation(entries);
-    if (part) return part;
+    const order = mode === 'random' ? 'random' : 'sequential';
+    const next = this.continuation(entries) || this.partner(entries, order, remaining, at);
+    if (next) return next;
     let ordered;
     if (mode === 'sequential') {
       const lastId = this.cursors[poolKey];
@@ -301,8 +337,10 @@ class Planner {
       ordered = entries.map((_, i) => entries[(idx + 1 + i) % entries.length]);
     } else {
       // Shuffle, but push recently aired titles to the back so the channel doesn't repeat itself.
+      // A pair counts once.
+      const recent = this.channel.options?.pairShortEpisodes ? this.recent.filter((id, i, all) => id !== all[i - 1]) : this.recent;
       const recentIdx = (id) => {
-        const i = this.recent.indexOf(id);
+        const i = recent.indexOf(id);
         return i === -1 ? Infinity : i;
       };
       ordered = entries
@@ -315,7 +353,6 @@ class Planner {
         })
         .map((x) => x.e);
     }
-    const order = mode === 'random' ? 'random' : 'sequential';
     let cands = ordered.map((e) => this.candidate(e, order, at)).filter(Boolean);
     if (!cands.length) {
       // Everything failed recently (usually an addon outage): schedule anyway rather than leave the channel
@@ -562,11 +599,13 @@ async function doBuild(channelId, { rebuild = false, now = Date.now(), extend = 
     }
     if (t >= horizon) return true;
 
-    const recent = store.recentEpg(channelId, 20).map((r) => r.meta_id);
+    const saved = store.recentEpg(channelId, 20);
+    const recent = saved.map((r) => r.meta_id);
     const noRepeatMs = noRepeatDays(channel) * DAY;
     // Everything the history keeps, not just the no-repeat window: random picks favour what was shown longest ago.
     const shown = lastShown(channelId, t - KEEP_DAYS * DAY);
     const planner = new Planner(channel, lib, store.getCursors(channelId), recent, shown, noRepeatMs);
+    planner.saved = saved.reverse();
     const lastSaved = store.epgLast(channelId);
     if (lastSaved && lastSaved.end === t && !isUnplayable(lastSaved.video_id)) planner.prevSaved = { ...lastSaved };
     const occs = slotOccurrences(slots, t, horizon, zone);
