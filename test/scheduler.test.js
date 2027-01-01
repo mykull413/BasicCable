@@ -899,3 +899,19 @@ test('a pair is not started on a repeat, or cut short by a time slot', async () 
   assert.ok(slot.length >= 1 && slot.every((r) => !r.truncated), 'whole episodes only');
   assert.ok(runsOf(rows, 'tt131').every((n) => n === 1));
 });
+
+test('a story of three short parts airs whole, and gets no fourth episode', async () => {
+  const id = 'tt132';
+  const titles = { 5: 'Saga (1)', 6: 'Saga (2)', 7: 'Saga (3)' };
+  const videos = Array.from({ length: 60 }, (_, i) => ({ id: `${id}:1:${i + 1}`, season: 1, episode: i + 1, title: titles[i + 1] || `Short ${i + 1}`, released: '2010-01-01T00:00:00Z' }));
+  store.cacheSet(`meta:series:${id}`, { id, type: 'series', name: 'Short Saga', poster: '', background: '', description: '', runtime: 11, videos });
+  const ch = store.createChannel({ name: 'Pairs Saga', round_minutes: 5, options: { noRepeatDays: 0, keepPartsTogether: true, pairShortEpisodes: true } });
+  for (const ref of [id, 'tt001', 'tt002', 'tt120']) store.addSource(ch.id, { kind: 'series', ref, name: ref });
+  const now = Date.now();
+  await buildChannel(ch.id, { now });
+  const rows = store.epgRange(ch.id, now - HOUR, Infinity);
+  const i = rows.findIndex((r) => r.video_id === `${id}:1:5`);
+  assert.deepEqual(rows.slice(i, i + 3).map(epNo), [5, 6, 7]);
+  assert.notEqual(rows[i + 3].meta_id, id);
+  assert.ok(runsOf(rows, id).every((n) => n === 2 || n === 3));
+});
