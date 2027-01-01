@@ -50,6 +50,15 @@ test('rankStreams picks the exact target when available', () => {
   assert.match(ranked[0].label, /BluRay/);
 });
 
+test('rankStreams puts releases flagged only with other languages last', () => {
+  const list = [s('[RD+] T\n1080p', 'Show 1080p 🇷🇺'), s('[RD+] T\n1080p', 'Show 1080p x265 🇬🇧 / 🇮🇹'), s('[RD+] T\n480p', 'Show 480p')];
+  const order = (audioLanguage) => rankStreams(list, { resolution: 1080, options: { audioLanguage } }).map((r) => list.indexOf(r.stream));
+  assert.deepEqual(order('eng'), [1, 2, 0]);
+  assert.deepEqual(order(undefined), [1, 2, 0], 'English unless the channel says otherwise');
+  assert.deepEqual(order('rus'), [0, 2, 1]);
+  assert.deepEqual(order('xxx'), [0, 1, 2], 'an unknown language judges nothing');
+});
+
 test('rankStreams falls back upwards when asked', () => {
   const ranked = rankStreams(streams, { resolution: 1080, fallback: 'higher', options: {} });
   assert.equal(ranked[0].resolution, 2160);

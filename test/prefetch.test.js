@@ -54,6 +54,32 @@ test('a lower resolution, uncached or differently named release is never picked 
   }
 });
 
+test('a release that likely plays in another language gives way to one that does not', async () => {
+  const c = { ...channel, options: { subtitles: 'off' } };
+  const track = (language) => ({ codec_name: 'aac', tags: language ? { language } : {} });
+  const pick = async (files, options = {}) => {
+    const asked = [];
+    const list = files.map(([flags, , score], i) => ({ url: String(i), label: `Show ${flags}`, score: score || [1, 0, 0, 0, 0, 0, i] }));
+    const got = await pickPlayable(list, item, { ...c, options: { ...c.options, ...options } }, async (url) => {
+      asked.push(url);
+      return { duration: 1700, subtitles: [], audio: files[Number(url)][1] };
+    });
+    return [got.cand.url, asked.length];
+  };
+  const plain = ['', [track()]];
+  const mixed = ['🇬🇧 / 🇮🇹', [track(), track()]];
+  assert.deepEqual(await pick([mixed, plain]), ['1', 2], 'nothing says which track is English');
+  assert.deepEqual(await pick([['🇬🇧 / 🇮🇹', [track('ita'), track('eng')]], plain]), ['0', 1], 'labelled: the English track plays');
+  assert.deepEqual(await pick([['', [track('ger')]], plain]), ['1', 2], 'only German, whatever its name says');
+  assert.deepEqual(await pick([['🇷🇺', [track()]], plain]), ['1', 2]);
+  assert.deepEqual(await pick([['', [track(), track()]], plain]), ['0', 1], 'no flags: nothing to go by');
+  assert.deepEqual(await pick([['', [track('jpn')]], plain], { audioLanguage: 'ja' }), ['0', 1]);
+  assert.deepEqual(await pick([mixed, ['', [track()], [1, 0, 2, 0, 0, 0, 1]]]), ['1', 2], 'a lower resolution will do');
+  assert.deepEqual(await pick([mixed, ['', [track()], [1, 2, 0, 0, 0, 0, 1]], ['', [track()], [1, 0, 0, 0, 0, 1, 2]]]), ['0', 1],
+    'but not another title, or one that is not cached');
+  assert.deepEqual(await pick([mixed, mixed, mixed, mixed, plain]), ['0', 4], 'three more at most, then the best of them');
+});
+
 test('with subtitles off, the first release that plays is used', async () => {
   const p = probes({ a: [], b: english });
   const got = await pickPlayable([cand('a', [1, 0, 0, 0, 0, 0, 0]), cand('b', [1, 0, 0, 0, 0, 0, 1])], item, { ...channel, options: { subtitles: 'off' } }, p.fn);
