@@ -171,7 +171,7 @@ With **Play short episodes in pairs** ticked on a channel (MCP: `pair_short_epis
 
 - An episode counts as short by the real length of its file once that's known, or by the show's other files. Before any of its files has been checked, Cinemeta's runtime decides, unless it's under 5 minutes: some half-hour shows are listed as 1 minute.
 - The second episode is the one the channel would play next from that show. Each keeps its own place in the guide.
-- An episode airs on its own when the second one would be a repeat or wouldn't fit before a time slot.
+- An episode airs on its own when the second one would be a repeat, wouldn't fit before a time slot, or starts a story that [two-part episodes](#two-part-episodes) keeps together. Nothing is added to such a story either.
 
 Turning it on or off replans that channel's guide.
 
