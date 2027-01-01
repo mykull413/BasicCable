@@ -789,3 +789,113 @@ test('a show in the pool twice (itself and through a wildcard) takes one turn in
   const titles = store.epgRange(ch.id, Date.now(), Infinity).map((r) => r.title).slice(0, 6);
   assert.deepEqual([...titles].sort(), ['Ant', 'Ant', 'Bee', 'Bee', 'Cat', 'Cat'], titles.join());
 });
+
+// ---------------------------------------------------------------------------
+// Short episodes in pairs
+
+/** How many episodes of `id` air in a row each time it comes up, leaving out the last time (the guide's end may cut it). */
+function runsOf(rows, id) {
+  const runs = [];
+  rows.forEach((r, i) => {
+    if (r.meta_id !== id) return;
+    if (rows[i - 1]?.meta_id === id) runs[runs.length - 1]++;
+    else runs.push(1);
+  });
+  return rows[rows.length - 1].meta_id === id ? runs.slice(0, -1) : runs;
+}
+const learn = (id, minutes, eps = 3) => {
+  for (let i = 1; i <= eps; i++) recordFile({ videoId: `${id}:1:${i}`, metaId: id, resolution: 1080, seconds: minutes * 60 });
+};
+/** A channel of one show under test and three ordinary ones, with its guide planned. */
+async function pairChannel(name, id, { fill = 'shuffle', pair = true } = {}) {
+  const ch = store.createChannel({ name, round_minutes: 5, fill_mode: fill, options: { noRepeatDays: 0, pairShortEpisodes: pair } });
+  for (const ref of [id, 'tt001', 'tt002', 'tt120']) store.addSource(ch.id, { kind: 'series', ref, name: ref });
+  const now = Date.now();
+  await buildChannel(ch.id, { now });
+  return { ch, now, rows: store.epgRange(ch.id, now - HOUR, Infinity) };
+}
+seedSeries('tt120', 'Another Sitcom', 22, 2, 12);
+
+test('short episodes air in pairs, in order, whatever the fill order, and longer ones do not', async () => {
+  seedSeries('tt121', 'Shorts', 11, 1, 60);
+  for (const fill of ['shuffle', 'sequential', 'random']) {
+    const { rows } = await pairChannel(`Pairs ${fill}`, 'tt121', { fill });
+    assertContiguous(rows);
+    const runs = runsOf(rows, 'tt121');
+    assert.ok(runs.length > 5 && runs.every((n) => n === 2), `${fill}: ${runs}`);
+    for (const id of ['tt001', 'tt002', 'tt120']) assert.ok(runsOf(rows, id).every((n) => n === 1), `${fill}: ${id} stays single`);
+    if (fill !== 'random') assert.deepEqual(rows.filter((r) => r.meta_id === 'tt121').slice(0, 4).map(epNo), [1, 2, 3, 4]);
+  }
+});
+
+test('without the option, short episodes air one at a time', async () => {
+  seedSeries('tt122', 'Shorts Off', 11, 1, 60);
+  const { rows } = await pairChannel('Pairs Off', 'tt122', { pair: false });
+  assert.ok(runsOf(rows, 'tt122').every((n) => n === 1));
+});
+
+test('the length of the files decides what is short, and a catalog runtime of 1 minute is not believed', async () => {
+  const cases = [
+    ['tt123', 1, null, 1], // nothing known but "1 min"
+    ['tt124', 1, 7, 2], // "1 min", really 7
+    ['tt125', 30, 11, 2], // "30 min", really 11
+    ['tt126', 11, 22, 1], // "11 min", really 22
+  ];
+  for (const [id, runtime, real, expected] of cases) {
+    seedSeries(id, `Length ${id}`, runtime, 1, 60);
+    if (real) learn(id, real);
+    const { rows } = await pairChannel(`Pairs ${id}`, id);
+    const runs = runsOf(rows, id);
+    assert.ok(runs.length > 3 && runs.every((n) => n === expected), `${id}: ${runs}`);
+  }
+  // One file is enough to go by.
+  seedSeries('tt127', 'One File', 1, 1, 60);
+  learn('tt127', 7, 1);
+  assert.ok(runsOf((await pairChannel('Pairs One File', 'tt127')).rows, 'tt127').every((n) => n === 2));
+});
+
+test('a guide cut inside a pair picks up with its second episode, and one cut after a pair moves on', async () => {
+  seedSeries('tt128', 'Shorts Cut', 11, 1, 60);
+  const { ch, now, rows } = await pairChannel('Pairs Cut', 'tt128');
+  const second = rows.findIndex((r, i) => i > 3 && r.meta_id === 'tt128' && rows[i - 1].meta_id === 'tt128');
+  store.run('DELETE FROM epg WHERE channel_id = ? AND start > ?', ch.id, rows[second].start);
+  await buildChannel(ch.id, { now });
+  assert.notEqual(store.epgAfter(ch.id, rows[second].start).meta_id, 'tt128', 'no third episode');
+  store.run('DELETE FROM epg WHERE channel_id = ? AND start > ?', ch.id, rows[second - 1].start);
+  await buildChannel(ch.id, { now });
+  const after = store.epgRange(ch.id, rows[second - 1].start, Infinity);
+  assert.deepEqual(after.slice(0, 3).map((r) => r.meta_id === 'tt128'), [true, true, false]);
+});
+
+test('when the second episode of a pair will not play, another one takes its place', async () => {
+  seedSeries('tt129', 'Shorts Swap', 11, 1, 60);
+  const { ch, now, rows } = await pairChannel('Pairs Swap', 'tt129');
+  const i = rows.findIndex((r, n) => n > 3 && r.start > now && r.meta_id === 'tt129' && rows[n - 1].meta_id === 'tt129');
+  markUnplayable(rows[i].video_id);
+  await replaceItem(ch.id, rows[i].id, { now });
+  const row = store.epgAfter(ch.id, rows[i - 1].start);
+  assert.equal(row.meta_id, 'tt129');
+  assert.notEqual(row.video_id, rows[i].video_id);
+  assertContiguous(store.epgRange(ch.id, now - HOUR, Infinity));
+});
+
+test('a pair is not started on a repeat, or cut short by a time slot', async () => {
+  // One episode and a 3-day window: the only partner it could get is itself, a repeat.
+  seedSeries('tt130', 'Shorts Few', 11, 1, 1);
+  const few = store.createChannel({ name: 'Pairs Few', round_minutes: 5, options: { pairShortEpisodes: true } });
+  for (const ref of ['tt130', 'tt001', 'tt002', 'tt120']) store.addSource(few.id, { kind: 'series', ref, name: ref });
+  const now = Date.now();
+  await buildChannel(few.id, { now });
+  assert.ok(runsOf(store.epgRange(few.id, now - HOUR, Infinity), 'tt130').every((n) => n === 1));
+  // A 20-minute slot holds one 15-minute episode, not two.
+  seedSeries('tt131', 'Shorts Slot', 15, 1, 60);
+  const ch = store.createChannel({ name: 'Pairs Slot', round_minutes: 5, options: { noRepeatDays: 0, pairShortEpisodes: true } });
+  store.addSource(ch.id, { kind: 'series', ref: 'tt001', name: 'Sitcom' });
+  store.addSlot(ch.id, { days: '1,2,3,4,5,6,7', start: '20:00', minutes: 20, content: { kind: 'series', ref: 'tt131', name: 'Shorts Slot' } });
+  await buildChannel(ch.id, { now });
+  const rows = store.epgRange(ch.id, now - HOUR, Infinity);
+  assertContiguous(rows);
+  const slot = rows.filter((r) => r.meta_id === 'tt131' && r.start > now);
+  assert.ok(slot.length >= 1 && slot.every((r) => !r.truncated), 'whole episodes only');
+  assert.ok(runsOf(rows, 'tt131').every((n) => n === 1));
+});

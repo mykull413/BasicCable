@@ -52,6 +52,8 @@ function channelInput(b, partial = false) {
       includeSpecials: !!o.includeSpecials,
       // Multi-part episodes ("(1)", "(2)"...) air back to back and in order, whatever the fill order.
       keepPartsTogether: !!o.keepPartsTogether,
+      // Episodes of about a quarter of an hour or less air two at a time.
+      pairShortEpisodes: !!o.pairShortEpisodes,
       // An "Up next" box over the last minute of each program (that minute is re-encoded to draw it).
       upNextOverlay: !!o.upNextOverlay,
       // Commercial breaks between programs: how many clips (0 = off) and from which bundles (none picked = all).
@@ -275,6 +277,7 @@ async function updateChannelOp(cur, b) {
   const scheduleChanged = ['fill_mode', 'round_minutes'].some((k) => b[k] !== undefined && b[k] !== cur[k]) ||
     (b.options && !!b.options.includeSpecials !== !!cur.options.includeSpecials) ||
     !!c.options?.keepPartsTogether !== !!cur.options?.keepPartsTogether ||
+    !!c.options?.pairShortEpisodes !== !!cur.options?.pairShortEpisodes ||
     noRepeatDays(c) !== noRepeatDays(cur) ||
     ads.breakAllowance(c) !== ads.breakAllowance(cur); // breaks need more (or less) room after each program
   if (b.resolution !== undefined || b.options || b.fallback !== undefined) {
