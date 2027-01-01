@@ -313,11 +313,8 @@ class Planner {
     if (!prev || prev.type !== 'series' || prev.truncated || prev.end !== at) return null;
     const entry = entries.find((e) => e.id === prev.meta_id);
     if (!entry?.episodes || !this.isShort(entry, prev.video_id)) return null;
-    // An even number of this show in a row is all pairs.
-    const before = [...this.saved, ...this.rows];
-    let run = 0;
-    while (run < before.length && before[before.length - 1 - run].meta_id === entry.id) run++;
-    if (run % 2 === 0) return null;
+    // Two in a row at most: nothing is added to a pair, or to a story of several parts.
+    if ([...this.saved, ...this.rows].at(-2)?.meta_id === entry.id) return null;
     const cand = this.candidate(entry, order, at);
     return cand && !cand.repeat && cand.duration <= remaining && this.isShort(entry, cand.video.id) ? cand : null;
   }

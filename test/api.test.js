@@ -61,3 +61,18 @@ test('channels are found by number or name, also when the name starts with "Ch" 
   assert.equal(find('90s'), 'The 90s');
   assert.throws(() => find('Chess'), /No channel matches/);
 });
+
+test('ticking "Play short episodes in pairs" is saved and replans the guide', async () => {
+  for (const [id, runtime] of [['tt801', 11], ['tt802', 22], ['tt803', 22], ['tt804', 22]]) {
+    const videos = Array.from({ length: 60 }, (_, i) => ({ id: `${id}:1:${i + 1}`, season: 1, episode: i + 1, title: `Episode ${i + 1}`, released: '2010-01-01T00:00:00Z' }));
+    store.cacheSet(`meta:series:${id}`, { id, type: 'series', name: id, poster: '', background: '', description: '', runtime, videos });
+  }
+  const ch = store.createChannel({ name: 'Pairs', round_minutes: 5, options: { noRepeatDays: 0 } });
+  for (const ref of ['tt801', 'tt802', 'tt803', 'tt804']) store.addSource(ch.id, { kind: 'series', ref, name: ref });
+  const pairs = () => store.epgRange(ch.id, Date.now(), Infinity).filter((r, i, all) => r.meta_id === 'tt801' && all[i - 1]?.meta_id === 'tt801').length;
+  await ops.updateChannel(ch, { options: { ...ch.options, pairShortEpisodes: true } });
+  assert.equal(store.getChannel(ch.id).options.pairShortEpisodes, true);
+  assert.ok(pairs() > 3);
+  await ops.updateChannel(store.getChannel(ch.id), { options: { ...store.getChannel(ch.id).options, pairShortEpisodes: false } });
+  assert.equal(pairs(), 0);
+});
