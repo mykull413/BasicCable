@@ -4,6 +4,7 @@ import { store } from './db.js';
 import { send, sendFile, baseUrl, clientIp, HttpError } from './http.js';
 import { itemLabel } from './scheduler.js';
 import { getRunner, peekRunner, tuneIn, mayWatch, skipToNext } from './playout.js';
+import { CATCHUP_DAYS, openReplay, parseTime, peekReplay, replayKey, stopReplays } from './replay.js';
 import { findStreams } from './picker.js';
 import { preparedFor } from './prefetch.js';
 import { artUrl, artFile, ensureArt } from './art.js';
@@ -148,6 +149,26 @@ export function registerAddon(router) {
   // index.m3u8 is the one "tune in" request: it is always a master playlist, so players refresh video.m3u8
   // afterwards. Everything else checks that this viewer hasn't since tuned in to another channel.
   const M3U8 = { 'content-type': 'application/vnd.apple.mpegurl', 'cache-control': 'no-cache, no-store' };
+  // With subtitles on, an English caption track (filled whenever the current program has a text subtitle).
+  // CLOSED-CAPTIONS=NONE: without it ExoPlayer offers an "Unknown" CEA-608 track that is almost always empty.
+  const masterPlaylist = (channel, prefix = '') => {
+    const subs = (channel.options?.subtitles || 'auto') !== 'off';
+    return [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      subs ? `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI="${prefix}subs.m3u8"` : null,
+      `#EXT-X-STREAM-INF:BANDWIDTH=8000000,CLOSED-CAPTIONS=NONE${subs ? ',SUBTITLES="subs"' : ''}`,
+      `${prefix}video.m3u8`,
+      '',
+    ].filter((l) => l !== null).join('\n');
+  };
+  const sendSegment = (req, res, file) => {
+    let stat;
+    try { stat = fs.statSync(file); } catch { throw new HttpError(404, 'Segment gone'); }
+    res.writeHead(200, { 'content-type': 'video/mp2t', 'content-length': stat.size, 'access-control-allow-origin': '*', 'cache-control': 'max-age=60' });
+    if (req.method === 'HEAD') return res.end();
+    sendFile(res, file);
+  };
   const watching = (req, id) => {
     const ip = clientIp(req);
     if (!mayWatch(ip, id)) throw new HttpError(409, 'This device is now watching another channel');
@@ -174,18 +195,9 @@ export function registerAddon(router) {
     if (skip) await skipToNext(channel.id, skip, { restart: true });
     await getRunner(channel.id);
     tuneIn(ip, channel.id);
+    if (store.getSettings().oneStreamPerIp) stopReplays({ ip });
     await liveRunner(channel.id, ip);
-    // With subtitles on, an English caption track (filled whenever the current program has a text subtitle).
-    // CLOSED-CAPTIONS=NONE: without it ExoPlayer offers an "Unknown" CEA-608 track that is almost always empty.
-    const subs = (channel.options?.subtitles || 'auto') !== 'off';
-    send(res, 200, [
-      '#EXTM3U',
-      '#EXT-X-VERSION:3',
-      subs ? '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI="subs.m3u8"' : null,
-      `#EXT-X-STREAM-INF:BANDWIDTH=8000000,CLOSED-CAPTIONS=NONE${subs ? ',SUBTITLES="subs"' : ''}`,
-      'video.m3u8',
-      '',
-    ].filter((l) => l !== null).join('\n'), M3U8);
+    send(res, 200, masterPlaylist(channel), M3U8);
   });
   router.get('/live/:id/video.m3u8', async (req, res, { id }) => {
     const { runner } = await liveRunner(id, watching(req, id));
@@ -209,11 +221,45 @@ export function registerAddon(router) {
     const file = runner?.segmentPath(segment);
     if (!file) throw new HttpError(404, 'Segment gone');
     runner.touch(ip);
-    let stat;
-    try { stat = fs.statSync(file); } catch { throw new HttpError(404, 'Segment gone'); }
-    res.writeHead(200, { 'content-type': 'video/mp2t', 'content-length': stat.size, 'access-control-allow-origin': '*', 'cache-control': 'max-age=60' });
-    if (req.method === 'HEAD') return res.end();
-    sendFile(res, file);
+    sendSegment(req, res, file);
+  });
+
+  // --- catch-up (see replay.js): the channel from a moment in the past. Players fill in the `catchup-source` link
+  // from the playlist below for every rewind and "start over"; what they get back is a stream of their own.
+  const VTT = { 'content-type': 'text/vtt; charset=utf-8', 'cache-control': 'max-age=60' };
+  router.get('/catchup/:id/index.m3u8', async (req, res, { id }) => {
+    const channel = store.getChannel(id);
+    if (!store.getSettings().catchup) throw new HttpError(404, 'Catch-up is turned off');
+    if (!channel || !channel.enabled) throw new HttpError(404, 'No such channel');
+    if (utilityOf(channel)) throw new HttpError(404, 'This channel is generated live; there is nothing to go back to');
+    const q = new URL(req.url, 'http://local').searchParams;
+    const at = parseTime(q.get('start'));
+    if (at == null) throw new HttpError(400, 'start must be a time, in seconds since 1970');
+    if (req.method === 'HEAD') return send(res, 200, '', M3U8); // a player checking the link: nothing to start yet
+    const replay = await openReplay(clientIp(req), channel.id, at, parseTime(q.get('end')));
+    if (!replay) throw new HttpError(404, 'The guide does not go back that far');
+    const key = replayKey(replay);
+    replay.touch(clientIp(req));
+    const ready = await replay.waitReady();
+    if (replay.stopped) throw new HttpError(409, 'This device has asked for something else since');
+    if (!ready) throw new HttpError(503, replay.status.message || 'Still getting the stream ready, try again');
+    send(res, 200, masterPlaylist(channel, `/replay/${key}/`), M3U8);
+  });
+  const replayOf = (req, key, opts) => {
+    const replay = peekReplay(key, opts);
+    if (!replay) throw new HttpError(404, 'This catch-up stream has ended');
+    replay.touch(clientIp(req));
+    return replay;
+  };
+  router.get('/replay/:key/video.m3u8', (req, res, { key }) => send(res, 200, replayOf(req, key).playlist('video'), M3U8));
+  router.get('/replay/:key/subs.m3u8', (req, res, { key }) => send(res, 200, replayOf(req, key).playlist('subs'), M3U8));
+  router.get('/replay/:key/sub/:name', async (req, res, { key, name }) => {
+    send(res, 200, await replayOf(req, key, { anyView: true }).subtitleSegment(name), VTT);
+  });
+  router.get('/replay/:key/:segment', (req, res, { key, segment }) => {
+    const file = replayOf(req, key, { anyView: true }).segmentPath(segment);
+    if (!file) throw new HttpError(404, 'Segment gone');
+    sendSegment(req, res, file);
   });
 
   // "Start over": redirect straight to the best debrid link for that guide item.
@@ -231,9 +277,12 @@ export function registerAddon(router) {
   router.get('/playlist.m3u', (req, res) => {
     const base = baseUrl(req);
     const lines = [`#EXTM3U x-tvg-url="${base}/epg.xml"`];
+    const { catchup } = store.getSettings();
     for (const c of store.listChannels().filter((x) => x.enabled)) {
       const logo = c.logo || artUrl(base, c);
-      lines.push(`#EXTINF:-1 tvg-id="basiccable.${c.id}" tvg-chno="${c.number}" tvg-name="${c.name}" tvg-logo="${logo}" group-title="Basic Cable",${c.name}`);
+      const back = catchup && !utilityOf(c)
+        ? ` catchup="default" catchup-days="${CATCHUP_DAYS}" catchup-source="${base}/catchup/${c.id}/index.m3u8?start={utc}&end={utcend}"` : '';
+      lines.push(`#EXTINF:-1 tvg-id="basiccable.${c.id}" tvg-chno="${c.number}" tvg-name="${c.name}" tvg-logo="${logo}" group-title="Basic Cable"${back},${c.name}`);
       lines.push(`${base}/live/${c.id}/index.m3u8`);
     }
     send(res, 200, lines.join('\n') + '\n', { 'content-type': 'audio/x-mpegurl; charset=utf-8' });
@@ -249,8 +298,9 @@ export function registerAddon(router) {
       out.push(`  <channel id="basiccable.${c.id}"><display-name>${x(c.name)}</display-name><display-name>${c.number}</display-name><icon src="${x(c.logo || artUrl(base, c))}"/></channel>`);
     }
     const now = Date.now();
+    const back = store.getSettings().catchup ? CATCHUP_DAYS * 24 : 6; // hours
     for (const c of channels) {
-      for (const r of store.epgRange(c.id, now - 6 * 3600e3, now + 48 * 3600e3)) {
+      for (const r of store.epgRange(c.id, now - back * 3600e3, now + 48 * 3600e3)) {
         out.push(`  <programme start="${t(r.start)}" stop="${t(r.end)}" channel="basiccable.${c.id}">`);
         out.push(`    <title>${x(r.title)}</title>`);
         if (r.episode_title) out.push(`    <sub-title>${x(r.episode_title)}</sub-title>`);

@@ -127,9 +127,11 @@ export function copyFilter(video, noDolbyVision) {
 }
 
 export class ChannelRunner {
-  constructor(channelId) {
+  /** `replay` is set on a catch-up stream only (see replay.js): it plays the guide's past, and never changes the guide. */
+  constructor(channelId, { replay = null, tag = Date.now().toString(36) } = {}) {
     this.channelId = Number(channelId);
-    this.dir = path.join(config.hlsDir, `ch${this.channelId}-${Date.now().toString(36)}`);
+    this.replay = replay;
+    this.dir = path.join(config.hlsDir, `ch${this.channelId}-${tag}`);
     fs.mkdirSync(this.dir, { recursive: true });
     this.segments = []; // {name, duration, disc, seq, program, index}
     this.programs = new Map(); // program number -> { vtt: bool }
@@ -220,12 +222,14 @@ export class ChannelRunner {
     return this.visible;
   }
 
+  bufferWanted() { return store.getSettings().bufferSeconds; }
+
   /**
    * How far ahead to read for a file: the Buffer setting, less when a file's bitrate would take more than its
    * share of HLS_DIR. `max` keeps it shorter still, for what goes stale in a buffer.
    */
   leadTarget(info, max = Infinity) {
-    const wanted = store.getSettings().bufferSeconds;
+    const wanted = this.bufferWanted();
     if (!(wanted > 0)) return 0; // turned off
     const bitrate = info?.bitrate || 10e6;
     let bytes = config.readAheadMB ? config.readAheadMB * 1048576 : wanted > USUAL_BUFFER_SECONDS ? Infinity : USUAL_BUFFER_BYTES;
@@ -261,6 +265,10 @@ export class ChannelRunner {
     let breakBefore = null; // the program whose commercial break has already played
     let following = false; // the last thing on air was a program that played to its end
     while (!this.stopped) {
+      if (this.replay) {
+        if (this.atEnd(lastItem)) break;
+        this.skipGap(lastItem);
+      }
       const now = this.clock();
       let item = store.epgAt(this.channelId, now);
       // Never step back: after a program, only something later in the guide comes next. (The stream can be ahead
@@ -317,7 +325,7 @@ export class ChannelRunner {
       }
     };
     // After a restart, the stream this channel was playing before is used again, without asking the addons.
-    const restored = !preparedFor(item, channel) && this.restoreState(item, channel);
+    const restored = !this.replay && !preparedFor(item, channel) && this.restoreState(item, channel);
     let prep;
     if (this.segments.length && !preparedFor(item, channel)) {
       // Mid-session and the next program isn't ready. The buffer usually covers the wait; if it runs low, keep
@@ -337,12 +345,12 @@ export class ChannelRunner {
       // It's due now, and an addon is down or its best releases would not open: play something else rather than a
       // "couldn't play" slate, and let this one back in soon. (With every addon down, nothing else would play either.)
       // A program that was already playing is kept: its own link may come back within its slot.
-      if (othersMayPlay && this.resume?.itemId !== item.id && await skipUnplayable(item, channel, { at: this.clock(), block: OUTAGE_BLOCK_MS })) return 'skipped';
+      if (!this.replay && othersMayPlay && this.resume?.itemId !== item.id && await skipUnplayable(item, channel, { at: this.clock(), block: OUTAGE_BLOCK_MS })) return 'skipped';
       return 'failed';
     }
     if (!prep) {
       // Nothing playable: put another episode in its place (by the channel's rules) and play that instead.
-      if (await skipUnplayable(item, channel, { at: this.clock() })) return 'skipped';
+      if (!this.replay && await skipUnplayable(item, channel, { at: this.clock() })) return 'skipped';
       this.setStatus({ state: 'error', message: 'No cached debrid stream found' });
       return 'failed';
     }
@@ -353,7 +361,7 @@ export class ChannelRunner {
     // remember the file's length either way (a shorter one is left for the next program's start to correct).
     // The prefetcher may be fitting it right now (it prepared this very stream a moment ago): wait for that
     // rather than start with the slot as it was, or a longer file is cut off at its old end.
-    if (prep.info?.duration && !prep.fitted) {
+    if (!this.replay && prep.info?.duration && !prep.fitted) {
       prep.fitted = true;
       prep.fitting = fitGuideToFile(item, channel, prep, { onAir: true });
     }
@@ -372,6 +380,8 @@ export class ChannelRunner {
       item = store.get('SELECT * FROM epg WHERE id = ?', item.id) || item;
       const { cand, info } = prep;
       if (longGop.has(cand.url)) transcode = true;
+      // A catch-up stream starts every program after the first at its beginning, whatever the wait for it cost.
+      if (this.replay && attempt === 0 && following && this.resume?.itemId !== item.id) this.rebase(item.start);
       // Normally the live position. After a mid-program drop, where it stopped (nothing gets skipped; the end is
       // trimmed instead). An item that starts early (the previous file ran short) plays from 0 and may run past
       // its slot until its scheduled end.
@@ -379,7 +389,7 @@ export class ChannelRunner {
       const pos = this.clock(); // where the channel's timeline is: up to a whole buffer past now
       // Straight on from the previous program, but not at its guide time: the guide follows the stream, so move
       // this program (and everything after it) to when it really starts. Not on tune-in, which joins part-way.
-      if (attempt === 0 && following && resumeAt == null && Math.abs(item.start - pos) > RETIME_MS &&
+      if (!this.replay && attempt === 0 && following && resumeAt == null && Math.abs(item.start - pos) > RETIME_MS &&
         (pos < item.start || pos - item.start < MAX_LATE_RETIME_MS) && (await retimeFrom(this.channelId, item.id, pos)) === true) {
         const off = Math.round((item.start - pos) / 1000);
         log.info(`channel ${channel.number}: ${itemLabel(item)} starts ${Math.abs(off)}s ${off > 0 ? 'early' : 'late'}; moved the guide to match`);
@@ -505,13 +515,14 @@ export class ChannelRunner {
     }
     this.resume = null;
     // No release of this item will play: put another episode in its place, like an unplayable one.
-    if (await skipUnplayable(item, channel, { at: this.clock() })) return 'skipped';
+    if (!this.replay && await skipUnplayable(item, channel, { at: this.clock() })) return 'skipped';
     this.setStatus({ state: 'error', message: 'Every candidate stream failed to play' });
     return 'failed';
   }
 
   /** Write the channel's position and stream to the database (see restoreState). */
   saveState(item, cand, info, position, transcode) {
+    if (this.replay) return; // the saved position is the live channel's
     try {
       store.run(`INSERT INTO playout_state(channel_id, item_id, video_id, position, stream, transcode, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(channel_id) DO UPDATE SET item_id = excluded.item_id, video_id = excluded.video_id, position = excluded.position,
@@ -1150,7 +1161,8 @@ export function runnerStatus() {
 // One stream per viewer IP: tuning in to a channel releases the one that IP was watching before,
 // so channel surfing never leaves ffmpeg processes and debrid connections running behind you.
 
-const tunedTo = new Map(); // viewer ip -> channel id it last tuned in to
+const tunedTo = new Map(); // viewer ip -> channel id it last tuned in to, or CATCH_UP
+const CATCH_UP = 'catch-up';
 
 export function tuneIn(ip, channelId) {
   const id = Number(channelId);
@@ -1171,6 +1183,21 @@ export function tuneIn(ip, channelId) {
 /** The channel stopped because nobody is watching: a later restart needn't carry on where it was. */
 function forgetState(channelId) {
   try { store.run('DELETE FROM playout_state WHERE channel_id = ?', Number(channelId)); } catch { /* best effort */ }
+}
+
+/** This viewer went from live TV to a catch-up stream: release the channel it was watching (when the cap is on). */
+export function leaveLive(ip) {
+  const prev = tunedTo.get(ip);
+  if (!store.getSettings().oneStreamPerIp) return;
+  tunedTo.set(ip, CATCH_UP); // so the player's last requests for the old channel don't start it again
+  const old = runners.get(prev);
+  if (!old) return;
+  old.viewers.delete(ip);
+  if (!old.activeViewers().length) {
+    log.info(`channel ${prev}: ${ip} switched to catch-up, stopping`);
+    stopRunner(prev);
+    forgetState(prev);
+  }
 }
 
 /** False once this viewer has tuned in to a different channel (when the cap is on). */

@@ -23,6 +23,8 @@ const DEFAULT_SETTINGS = {
   prefetchMinutes: 10,
   // How many seconds ahead of real time each watched channel reads (0 turns the buffer off).
   bufferSeconds: config.readAheadSeconds,
+  // Offer rewind and "start over" to IPTV players (catch-up links in the playlist).
+  catchup: false,
 };
 
 const SCHEMA = `

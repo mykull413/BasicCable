@@ -484,6 +484,7 @@ function registerTools(server) {
       `Prepare streams ahead: ${s.prefetchMinutes} min${s.prefetchMinutes ? '' : ' (off)'}`,
       `Buffer: ${s.bufferSeconds} s${s.bufferSeconds ? '' : ' (off)'}`,
       `One stream per viewer IP: ${s.oneStreamPerIp ? 'on' : 'off'}`,
+      `Rewind and start over in IPTV players (catch-up): ${s.catchup ? 'on' : 'off'}`,
       `Default resolution for new channels: ${s.defaultResolution}p`,
       `Public URL: ${s.publicUrl || '(from request)'}`,
     ].join('\n'));
@@ -819,7 +820,7 @@ function registerTools(server) {
 
   server.registerTool('basiccable_update_settings', {
     title: 'Update settings',
-    description: 'Change server settings: timezone, preferred release words (e.g. ["Superfan"]), blocked release words (e.g. ["YIFY"]), how many minutes ahead streams are prepared, how many seconds of video each watched channel buffers, the one-stream-per-device cap, default resolution for new channels, public URL, metadata addon.',
+    description: 'Change server settings: timezone, preferred release words (e.g. ["Superfan"]), blocked release words (e.g. ["YIFY"]), how many minutes ahead streams are prepared, how many seconds of video each watched channel buffers, the one-stream-per-device cap, rewind and start over in IPTV players, default resolution for new channels, public URL, metadata addon.',
     inputSchema: z.object({
       timezone: z.string().optional().describe('IANA name, e.g. America/Chicago'),
       prefer_keywords: z.array(z.string()).optional().describe('Release-name words that win over everything else; [] clears'),
@@ -827,6 +828,7 @@ function registerTools(server) {
       prefetch_minutes: z.number().int().min(0).max(60).optional().describe('Prepare streams this long before airtime; 0 turns it off'),
       buffer_seconds: z.number().int().min(0).optional().describe('How far ahead of real time each watched channel reads, against slow debrid reads (120 by default, 0 = off). Limited by the space for segments; applies from the next program or tune-in'),
       one_stream_per_ip: z.boolean().optional(),
+      catchup: z.boolean().optional().describe('Offer rewind and "start over" (catch-up) in the M3U playlist; IPTV players have to reload it after a change'),
       default_resolution: z.union([z.number(), z.string()]).optional(),
       public_url: z.string().optional().describe('Address devices use to reach Basic Cable; "" = from the request'),
       meta_addon: z.string().optional().describe('Metadata addon URL (Cinemeta by default)'),
@@ -840,6 +842,7 @@ function registerTools(server) {
     if (a.prefetch_minutes !== undefined) patch.prefetchMinutes = a.prefetch_minutes;
     if (a.buffer_seconds !== undefined) patch.bufferSeconds = a.buffer_seconds;
     if (a.one_stream_per_ip !== undefined) patch.oneStreamPerIp = a.one_stream_per_ip;
+    if (a.catchup !== undefined) patch.catchup = a.catchup;
     if (a.default_resolution !== undefined) patch.defaultResolution = typeof a.default_resolution === 'number' ? a.default_resolution : parseResolution(a.default_resolution);
     if (a.public_url !== undefined) patch.publicUrl = a.public_url;
     if (a.meta_addon !== undefined) patch.metaAddon = a.meta_addon;

@@ -939,6 +939,7 @@ async function viewSettings() {
   const pub = h('input', { type: 'url', value: s.publicUrl, placeholder: `${location.origin}`, style: { width: '100%' } });
   const res = h('select', {}, [2160, 1440, 1080, 720, 576, 480].map((r) => h('option', { value: r, selected: r === s.defaultResolution }, `${r}p`)));
   const oneStream = h('input', { type: 'checkbox', checked: s.oneStreamPerIp !== false });
+  const catchup = h('input', { type: 'checkbox', checked: !!s.catchup });
   const prefer = h('input', { type: 'text', value: (s.preferKeywords || []).join(', '), placeholder: 'e.g. Superfan, Extended' });
   const block = h('input', { type: 'text', value: (s.blockKeywords || []).join(', '), placeholder: 'e.g. YIFY, YTS' });
   const prefetch = h('input', { type: 'number', min: 0, max: 60, value: s.prefetchMinutes ?? 10 });
@@ -966,7 +967,7 @@ async function viewSettings() {
     }
   });
   const save = (btn) => busy(btn, async () => {
-    await api('/api/settings', { method: 'PUT', body: { streamAddons: addons.value, metaAddon: meta.value, timezone: tz.value, publicUrl: pub.value, defaultResolution: Number(res.value), oneStreamPerIp: oneStream.checked, preferKeywords: prefer.value, blockKeywords: block.value, prefetchMinutes: Number(prefetch.value), bufferSeconds: buffer.value } });
+    await api('/api/settings', { method: 'PUT', body: { streamAddons: addons.value, metaAddon: meta.value, timezone: tz.value, publicUrl: pub.value, defaultResolution: Number(res.value), oneStreamPerIp: oneStream.checked, catchup: catchup.checked, preferKeywords: prefer.value, blockKeywords: block.value, prefetchMinutes: Number(prefetch.value), bufferSeconds: buffer.value } });
     state.info = await api('/api/info');
     state.tz = state.info.timezone;
     toast('Settings saved');
@@ -1000,7 +1001,9 @@ async function viewSettings() {
           h('span', { class: 'hint' }, 'How far ahead each watched channel reads, so a slow debrid link doesn’t interrupt it. 120 is the default; 0 turns it off. Applies from the next program, or when a channel is tuned in again.',
             space ? ` Right now there is room for about ${fits(8)} of 1080p (8 Mbps) or ${fits(25)} of 4K (25 Mbps) per channel; a longer buffer is cut to what fits.` : ''))),
       h('label', { class: 'check', style: { marginTop: '14px' } }, oneStream, 'One stream per viewer IP'),
-      h('p', { class: 'hint' }, 'Each device watches one channel at a time. Switching channels releases the previous one right away, and stops it if nobody else is watching, instead of leaving it running for a minute.')),
+      h('p', { class: 'hint' }, 'Each device watches one channel at a time. Switching channels releases the previous one right away, and stops it if nobody else is watching, instead of leaving it running for a minute.'),
+      h('label', { class: 'check', style: { marginTop: '14px' } }, catchup, 'Rewind and start over in IPTV players'),
+      h('p', { class: 'hint' }, 'For players that support catch-up: go back through the last 24 hours of a channel. Each device that rewinds gets a stream of its own, so it takes another ffmpeg process. Reload the playlist in your player after changing this.')),
     h('div', { class: 'row' }, h('span', { class: 'spacer' }), h('button', { class: 'btn primary', onclick: (e) => save(e.currentTarget) }, 'Save settings')),
     backupPanel());
 }

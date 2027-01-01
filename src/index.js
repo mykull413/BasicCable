@@ -7,6 +7,7 @@ import { registerAddon } from './addon.js';
 import { registerApi } from './api.js';
 import { startScheduler } from './scheduler.js';
 import { startReaper, ffmpegCaps, runnerStatus, stopRunner } from './playout.js';
+import { startReplayReaper, stopReplays } from './replay.js';
 import { startPrefetcher } from './prefetch.js';
 import { mcpHandler } from './mcp.js';
 import { repairGuide } from './repair.js';
@@ -44,7 +45,7 @@ async function handle(req, res) {
   try { pathname = new URL(req.url, 'http://local').pathname; } catch { return send(res, 400, { error: 'Bad request' }); } // "GET //"
   // Log what clients ask for (Stremio, IPTV players), but not segment/health/UI noise unless it went wrong,
   // so a player hitting a missing segment or a refused request shows up.
-  const noisy = /^\/(live\/[^/]+\/(p\d|sub\/|video\.m3u8|subs\.m3u8)|health|api\/|app\.js|style\.css|icon\.svg|logo\/)/.test(pathname) || pathname === '/';
+  const noisy = /^\/(live\/[^/]+\/(p\d|sub\/|video\.m3u8|subs\.m3u8)|replay\/|health|api\/|app\.js|style\.css|icon\.svg|logo\/)/.test(pathname) || pathname === '/';
   const t0 = Date.now();
   res.on('finish', () => {
     if (noisy && res.statusCode < 400) return;
@@ -117,6 +118,7 @@ server.listen(config.port, config.host, async () => {
   if (!caps.ok) log.error(`ffmpeg not found (${caps.error}); live playback will not work`);
   else log.info(`ffmpeg ${caps.version}${caps.burst ? '' : ' (no initial burst support, tuning in will be slower)'}`);
   startReaper();
+  startReplayReaper();
   startHistory();
   startCommercials();
   startMusic(store.listChannels().map((c) => c.options?.utility?.music).filter((m) => m && m !== 'none'));
@@ -129,6 +131,7 @@ server.listen(config.port, config.host, async () => {
 
 function shutdown() {
   for (const r of runnerStatus()) stopRunner(r.channelId);
+  stopReplays();
   server.close();
   setTimeout(() => process.exit(0), 500).unref();
 }
