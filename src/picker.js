@@ -3,6 +3,7 @@ import { log } from './config.js';
 import { fetchJson, cachedMeta, getMeta, search } from './metadata.js';
 import { normalizeTitle, namesOtherTitle, namedAfter, yearRange, countriesOf, releaseOrigin, isOthersCountry, isLesserNamesake } from './titlematch.js';
 import { broadcastId } from './seasons.js';
+import { isForeign } from './languages.js';
 import { titledEpisodes, matchFile, isSameEpisode, whichNamesake } from './episodematch.js';
 
 export const RESOLUTIONS = [2160, 1440, 1080, 720, 576, 480];
@@ -92,7 +93,8 @@ function hdrRank(hdr, opts, avoidDV) {
  * Rank playable debrid streams for a channel. Returns candidates best-first.
  * `prefer` lists words (e.g. "Superfan") that put a release ahead of everything else, resolution included;
  * among preferred releases the usual resolution rules still apply. `block` lists release words (e.g. "YIFY")
- * that are never used, on any channel. HDR preferences only reorder releases of the same resolution.
+ * that are never used, on any channel. A release flagged only with other languages than the channel's goes after
+ * the rest with the same title match, at any resolution. HDR preferences only reorder releases of the same resolution.
  * `own` is the title wanted (see ownTitle): releases that clearly name it go ahead of those that don't, at any
  * resolution, so "The Middleman" only airs as The Middle when nothing better plays. When a better-known show has the same
  * name, releases that are clearly ours go ahead of those that don't say, preferred words or not.
@@ -124,6 +126,7 @@ export function rankStreams(streams, channel, prefer = [], block = [], own = nul
     const rank = resolution ? order.indexOf(resolution) : order.length;
     const hdr = parseHdr(text);
     const dv = hdr === 'dv';
+    const foreign = isForeign(text, opts.audioLanguage);
     out.push({
       stream: s,
       url: s.url,
@@ -135,7 +138,7 @@ export function rankStreams(streams, channel, prefer = [], block = [], own = nul
       addon: s._addon,
       preferred: isPreferred,
       hdr,
-      score: [isPreferred ? 0 : 1, titleRank(s), rank, hdrRank(hdr, opts, avoidDV), avoidDV && dv ? 1 : 0, CACHED.test(text) ? 0 : 1, i],
+      score: [isPreferred ? 0 : 1, titleRank(s) * 2 + (foreign ? 1 : 0), rank, hdrRank(hdr, opts, avoidDV), avoidDV && dv ? 1 : 0, CACHED.test(text) ? 0 : 1, i],
     });
   });
   out.sort((a, b) => {
