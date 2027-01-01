@@ -316,6 +316,8 @@ class Planner {
     // Two in a row at most: nothing is added to a pair, or to a story of several parts.
     if ([...this.saved, ...this.rows].at(-2)?.meta_id === entry.id) return null;
     const cand = this.candidate(entry, order, at);
+    // The first part of a story brings the next one with it: it waits for its own turn.
+    if (cand && this.channel.options.keepPartsTogether && partLinks(entry.episodes).next.has(cand.video.id)) return null;
     return cand && !cand.repeat && cand.duration <= remaining && this.isShort(entry, cand.video.id) ? cand : null;
   }
 
