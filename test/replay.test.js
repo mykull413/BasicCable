@@ -141,7 +141,8 @@ test('rewinding lands on the right second, carries on into the next program, and
   await sleep(1500);
   let list = (await get(one.video)).text;
   assert.ok(list.includes('#EXT-X-START:TIME-OFFSET=0') && !list.includes('ENDLIST'));
-  assert.ok(segments(list).length >= 1 && segments(list).length <= 4, `opens close to where it starts (${segments(list).length})`);
+  const shown = [...list.matchAll(/EXTINF:([\d.]+)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+  assert.ok(shown >= 6 && shown <= 18, `opens close to where it starts (${shown}s)`);
   near(await secondsAt(one.video, segments(list)[0]), 100);
   const cues = (await get(new URL(segments((await get(one.subs)).text)[0], new URL(one.subs, base)))).text;
   near(Number(/^A (\d+)$/m.exec(cues)?.[1]), 100);
@@ -249,6 +250,15 @@ test('what was watched is deleted, oldest first, only when the disk runs short',
   r.prunedAt = 0;
   r.pruneFiles();
   assert.ok(segs.filter((s) => s.contentStart >= 200).every((s) => !s.deleted));
+});
+
+test('video that has to be re-encoded is made less far ahead', () => {
+  const r = Object.create(ReplayRunner.prototype);
+  Object.assign(r, { segments: [], contentTotal: 0, timeBase: null, view: { n: 1, first: 0, since: null } });
+  assert.equal(r.encodeBurst(300), 60);
+  assert.equal(r.encodeBurst(20), 20, 'a smaller buffer setting stands');
+  Object.assign(r, { contentTotal: 285, timeBase: Date.now() });
+  assert.equal(r.encodeBurst(15), 4, 'plenty made already');
 });
 
 test('falling behind makes the viewer wait, and never skips video', () => {
