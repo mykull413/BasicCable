@@ -10,6 +10,7 @@ import { noRepeatDays, recentlyShown } from './history.js';
 import * as ads from './commercials.js';
 import fs from 'node:fs';
 import { runnerStatus, stopRunner, ffmpegCaps, bufferSpace } from './playout.js';
+import { stopReplays } from './replay.js';
 import { UTILITY_KINDS, listUtilities, utilityChannel, utilityConfig, warmUtility } from './utilities.js';
 import { STATES, ensureTeamIndex, indexStatus, teamsInState, teamKey, defaultOn, leagueOf } from './sports.js';
 import { allSets, ensureSet, scanOwn, listTracks, knownSet } from './music.js';
@@ -124,6 +125,7 @@ function settingsInput(b) {
   if (b.publicUrl !== undefined) patch.publicUrl = String(b.publicUrl).trim().replace(/\/+$/, '');
   if (b.defaultResolution !== undefined) patch.defaultResolution = Number(b.defaultResolution) || 1080;
   if (b.oneStreamPerIp !== undefined) patch.oneStreamPerIp = !!b.oneStreamPerIp;
+  if (b.catchup !== undefined) patch.catchup = !!b.catchup;
   if (b.preferKeywords !== undefined) {
     patch.preferKeywords = (Array.isArray(b.preferKeywords) ? b.preferKeywords : String(b.preferKeywords).split(','))
       .map((k) => String(k).trim()).filter(Boolean);
@@ -146,6 +148,7 @@ async function applySettings(b) {
   const patch = settingsInput(b);
   const before = store.getSettings();
   const after = store.saveSettings(patch);
+  if (before.catchup && !after.catchup) stopReplays();
   if (patch.timezone && patch.timezone !== before.timezone) {
     for (const c of store.listChannels()) await rebuild(c.id);
   }
@@ -166,7 +169,7 @@ function channelDetail(c) {
 
 const BACKUP_VERSION = 1;
 const BACKUP_APPS = ['basiccable', 'streamtube'];
-const SETTINGS_KEYS = ['streamAddons', 'metaAddon', 'timezone', 'publicUrl', 'defaultResolution', 'oneStreamPerIp', 'preferKeywords', 'blockKeywords', 'prefetchMinutes', 'bufferSeconds'];
+const SETTINGS_KEYS = ['streamAddons', 'metaAddon', 'timezone', 'publicUrl', 'defaultResolution', 'oneStreamPerIp', 'preferKeywords', 'blockKeywords', 'prefetchMinutes', 'bufferSeconds', 'catchup'];
 
 /**
  * Where each show is right now, so episodes continue in order on the new install. The stored cursors already
@@ -230,7 +233,10 @@ async function importBackup(data, { replace = false, includeSettings = false } =
 
   if (includeSettings && data.settings) settingsInput(data.settings); // refuse a bad setting before anything changes
 
-  if (replace) for (const c of store.listChannels()) stopRunner(c.id);
+  if (replace) {
+    for (const c of store.listChannels()) stopRunner(c.id);
+    stopReplays();
+  }
   const created = store.tx(() => {
     if (replace) store.run('DELETE FROM channels');
     const taken = new Set(store.listChannels().map((c) => c.number));
@@ -275,13 +281,16 @@ async function updateChannelOp(cur, b) {
     clearStreams(c.id);
     clearPrepared(c.id);
   }
+  const playbackChanged = b.resolution !== undefined || b.options || b.fallback !== undefined || b.enabled !== undefined;
+  if (playbackChanged) stopReplays({ channelId: c.id });
   if (scheduleChanged) await rebuild(c.id);
-  else if (b.resolution !== undefined || b.options || b.fallback !== undefined || b.enabled !== undefined) stopRunner(c.id);
+  else if (playbackChanged) stopRunner(c.id);
   return store.getChannel(c.id);
 }
 
 function deleteChannelOp(c) {
   stopRunner(c.id);
+  stopReplays({ channelId: c.id });
   store.deleteChannel(c.id);
 }
 

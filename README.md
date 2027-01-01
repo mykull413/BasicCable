@@ -113,7 +113,7 @@ The desktop, Android and Android TV apps accept plain `http://` LAN addresses. *
 ## Security
 
 - Set `ADMIN_PASSWORD`. Without it, anyone who can reach the port can change channels and settings and read your stream addon URLs, which usually contain your debrid key. Basic Cable logs a warning at startup when it listens on all interfaces with no password.
-- Some endpoints are always open, because Stremio and IPTV apps can't log in: the addon (`/manifest.json`, `/catalog`, `/meta`, `/stream`), the live streams (`/live`), `/direct`, `/playlist.m3u`, `/epg.xml` and channel art. Anyone who can reach them can watch your channels, using your debrid account.
+- Some endpoints are always open, because Stremio and IPTV apps can't log in: the addon (`/manifest.json`, `/catalog`, `/meta`, `/stream`), the live streams (`/live`), `/catchup`, `/replay`, `/direct`, `/playlist.m3u`, `/epg.xml` and channel art. Anyone who can reach them can watch your channels, using your debrid account.
 - After 10 wrong passwords in 15 minutes, an IP address is refused for 15 minutes, right password or not. Behind a reverse proxy, set `TRUST_PROXY=1` so this applies per viewer and not to the proxy as a whole.
 - The web UI's API and the MCP server refuse browser requests from pages Basic Cable didn't serve. Another website open in a browser on your network can't read or change anything. If a reverse proxy rewrites the `Host` header, set **Public URL** (or `BASE_URL`), or set `TRUST_PROXY=1` to use `X-Forwarded-Host`.
 - Without a password, the web UI's API also only answers when you reach it by IP address, a single-word host name, a home-network name (`.lan`, `.local`, `.home.arpa`, `.internal`...) or the Public URL / `BASE_URL`. If you use another domain name on your network, set `BASE_URL` to it, or set a password.
@@ -395,6 +395,15 @@ The cap only covers live channel streams. **Start over** links go straight to yo
 
 Behind a reverse proxy, set `TRUST_PROXY=1`. Otherwise every viewer shares the proxy's IP and counts as one device.
 
+## Rewind and start over
+
+Turn on **Rewind and start over in IPTV players** in Settings, then reload the playlist in your player. Players that support catch-up can then go back through the last 24 hours of a channel, or start a program from the beginning.
+
+- The playlist marks each channel with `catchup="default"` and a link the player fills in with the moment it wants. Generated channels have nothing to go back to, so they aren't marked.
+- Going back opens a stream for that device alone, which starts at that moment in the guide and carries on from there. The live channel and its other viewers aren't affected. Commercial breaks that have already aired are left out.
+- It takes as long as tuning in to a channel. Jumping within what has been made already is quicker. What was made is kept until you stop watching, up to a quarter of the free space in `HLS_DIR`.
+- Each one is an ffmpeg process and a debrid connection of its own, and four can run at once. It stops when that device goes back to live TV, or after 5 minutes without a request.
+
 ## MCP server
 
 Basic Cable has an [MCP](https://modelcontextprotocol.io) server at `/mcp` (Streamable HTTP). An assistant such as Claude Code can manage it from requests like these:
@@ -442,6 +451,7 @@ Every change reports what each title matched, along with the closest alternative
 | `/playlist.m3u` | M3U playlist for IPTV players |
 | `/epg.xml` | XMLTV guide |
 | `/live/<channel>/index.m3u8` | A channel's live stream |
+| `/catchup/<channel>/index.m3u8?start=<time>` | The channel from a moment in the past (Unix time), when that's turned on |
 
 The Stremio stream list also has a **Start over** entry, which redirects to the debrid link for the current program, from the beginning. Use it if a player has trouble with the live HLS stream.
 
