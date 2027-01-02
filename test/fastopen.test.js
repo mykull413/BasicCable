@@ -8,11 +8,13 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'st-fast-'));
+process.env.HLS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'st-fast-hls-'));
 const { fastUrl, startFastOpen, stopFastOpen } = await import('../src/fastopen.js');
 const { probe } = await import('../src/probe.js');
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MB = 1 << 20;
+let silent = ''; // the next request for video gets: no answer at all ('before'), or an answer and then nothing ('after')
 let origin, base, asked = [], gone = false, body = crypto.randomBytes(24 * MB), lastHeaders;
 
 before(async () => {
@@ -22,7 +24,11 @@ before(async () => {
     lastHeaders = req.headers;
     const from = Number(/bytes=(\d+)-/.exec(req.headers.range || '')?.[1] || 0);
     asked.push(from);
+    const quiet = from > MB && from < body.length - 4 * MB && silent;
+    if (quiet) silent = '';
+    if (quiet === 'before') return;
     res.writeHead(206, { 'accept-ranges': 'bytes', 'content-range': `bytes ${from}-${body.length - 1}/${body.length}`, 'content-length': body.length - from });
+    if (quiet === 'after') return res.flushHeaders();
     let at = from; // in pieces, as a network does, so that a reader can leave
     const more = () => { while (at < body.length && !res.destroyed) { const ok = res.write(body.subarray(at, at += 65536)); if (!ok) return res.once('drain', more); } res.end(); };
     more();
@@ -111,3 +117,23 @@ test('a link that stopped working fails, rather than play the file from its begi
   gone = false;
   assert.equal(out.frames, 0, out.err.slice(0, 300));
 });
+
+for (const when of ['before', 'after']) {
+  test(`a service that goes silent ${when} it answers is asked again within seconds`, { skip: !hasFfmpeg && 'ffmpeg not installed', timeout: 30000 }, async () => {
+    const { ChannelRunner } = await import('../src/playout.js');
+    const url = `${base}/silent-${when}`; // the same film again
+    const info = await probe(url);
+    await sleep(300);
+    const args = ChannelRunner.prototype.mainArgs.call({ capsBurst: true }, { url }, info, { options: {} }, 70, 3, null, { burst: 30 });
+    const play = () => new Promise((ok) => execFile('ffmpeg', [...args, '-f', 'framemd5', '-'], { timeout: 25000 }, (e, text) => ok(e ? [] : text.split('\n').filter((l) => l.startsWith('0,')))));
+    const usual = await play();
+    assert.ok(usual.length >= 70, `${usual.length} frames`);
+    asked = [];
+    silent = when;
+    const t0 = Date.now();
+    assert.deepEqual(await play(), usual, 'the same picture as without trouble');
+    assert.ok(Date.now() - t0 < 9000, `took ${Date.now() - t0}ms`);
+    assert.equal(silent, '', 'it did go silent');
+    assert.equal(asked.at(-1), asked[0], 'asked for the same place again');
+  });
+}

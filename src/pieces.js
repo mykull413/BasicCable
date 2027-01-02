@@ -60,12 +60,12 @@ export function isLastPiece(runner, { after, format }) {
   return !runner.segments.slice(0, limit).some((s) => s.seq > after && formatOf(runner, s) !== format);
 }
 
-/** A name for a piece in links: where it starts, its format, and a part that makes each opening its own. */
-export const pieceName = ({ seq, format }) => `${seq}-${format}-${crypto.randomBytes(4).toString('hex')}`;
+/** A name for a piece in links: where it starts, its format, a part that makes each opening its own, and whether it's for tuning in. */
+export const pieceName = ({ seq, format, join }) => `${seq}-${format}-${crypto.randomBytes(4).toString('hex')}${join ? 'j' : ''}`;
 
 export function parsePiece(name) {
-  const [, seq, format] = /^(\d+)-(\w+)-[0-9a-f]{8}$/.exec(name) || [];
-  return format ? { seq: Number(seq), format } : null;
+  const [, seq, format, join] = /^(\d+)-(\w+)-[0-9a-f]{8}(j?)$/.exec(name) || [];
+  return format ? { seq: Number(seq), format, join: !!join } : null;
 }
 
 /** The piece's playlist. `link` turns a segment into its address. Null when nothing of it is left. */
@@ -91,9 +91,13 @@ export function piecePlaylist(runner, name, link, kind = 'video', now = Date.now
   }
   const opening = now - openings.get(name) < OPENING_MS;
   if (opening) {
+    // Tuning in needn't start at an exact moment. So when the first segment is too short to start on, enough is listed
+    // after it: the player skips the first and has the rest, where it would otherwise wait to look again.
+    const { duration } = segments[first];
+    const wanted = piece.join && duration < READY_SECONDS ? duration + READY_SECONDS : OPENING_SECONDS;
     let seconds = 0;
     let n = first;
-    while (n < shown && seconds < OPENING_SECONDS) seconds += segments[n++].duration;
+    while (n < shown && seconds < wanted) seconds += segments[n++].duration;
     shown = n;
   }
 
