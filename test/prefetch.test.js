@@ -159,6 +159,8 @@ test('a release whose video would have to be re-encoded gives way to one that ca
   assert.deepEqual(await pick([['a', 'av1'], ['b', 'h264', 480]]), ['a', 1], 'not at a resolution much lower');
   assert.deepEqual(await pick([['a', 'av1'], ['b', 'h264', 1080, 1]]), ['a', 1], 'nor one that is not cached');
   assert.deepEqual(await pick([['a', 'av1'], ['b AV1', 'av1'], ['c.VP9.mkv', 'vp9'], ['d', 'h264']]), ['d', 2], 'others that say they are AV1 or VP9 are passed over');
+  assert.deepEqual(await pick([['a.avi', 'mpeg4', 480], ['b', 'h264', 480]]), ['b', 2], 'old MPEG-4 files too, for one just as good');
+  assert.deepEqual(await pick([['a.mp4', 'mpeg4', 480], ['b.XviD.avi', 'mpeg4', 480], ['c DivX', 'mpeg4', 480], ['d', 'h264', 480]]), ['d', 2], 'and others that say so');
   assert.deepEqual(await pick([['a', 'av1'], ['b', null]]), ['a', 2], 'played when nothing else does');
   assert.deepEqual(await pick([['a', 'av1'], ['b', 'av1'], ['c', 'av1'], ['d', 'av1'], ['e', 'h264']]), ['a', 4], 'three others are tried');
   assert.deepEqual(await pick([['a', 'av1'], ['b', 'h264']], {}), ['b', 2], 'also when only the first has subtitles');

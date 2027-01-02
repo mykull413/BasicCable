@@ -27,10 +27,10 @@ const sameTier = (a, b) => a.score.slice(0, 6).every((v, k) => v === b.score[k])
 const canReplace = (b, a) => b.score[0] <= a.score[0] && b.score[1] >> 1 <= a.score[1] >> 1 && b.score[5] <= a.score[5];
 
 // Instead of a release that has to be re-encoded, one of a lower resolution will do, down to 720p, but not one that's less
-// sure to be the title, nor uncached. Those that say they are AV1 or VP9 aren't worth a probe then.
+// sure to be the title, nor uncached. Those that say they are of such a format aren't worth a probe then.
 const COPY_LOOKS = 3; // how many more releases to probe for it
 const canSpare = (b, a) => b.score[0] <= a.score[0] && b.score[1] <= a.score[1] && b.score[5] <= a.score[5] &&
-  (b.resolution || 0) >= Math.min(720, a.resolution || 0) && !/\b(av1|vp9)\b/i.test(b.label);
+  (b.resolution || 0) >= Math.min(720, a.resolution || 0) && !/\b(av1|vp9|xvid|divx)\b/i.test(b.label);
 
 const ready = new Map(); // `${channelId}|${video_id}` -> { at, cand, info } or { at, failed: true }
 const inflight = new Map(); // same key -> Promise while a lookup is running
