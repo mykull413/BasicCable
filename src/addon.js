@@ -270,7 +270,8 @@ export function registerAddon(router) {
   // --- the same live and catch-up streams in pieces that each hold one video format (see pieces.js), for Basic Cable's
   // own Samsung app. `open` answers with the address of a piece and of the `next` request, for when that piece ends.
   const PIECE_WAIT_MS = 15000;
-  const sendPiece = async (res, runner, ip, base, opts) => {
+  const sendPiece = async (req, res, runner, base, opts) => {
+    const ip = clientIp(req);
     const until = Date.now() + PIECE_WAIT_MS;
     let piece;
     while (!(piece = findPiece(runner, opts)) && !runner.stopped && Date.now() < until) {
@@ -281,7 +282,7 @@ export function registerAddon(router) {
     if (!piece) throw new HttpError(503, 'The next show isn’t ready yet, try again');
     // `at`: the moment in the guide (ms) this piece starts at, in catch-up.
     const at = runner.timeAt ? Math.round(runner.timeAt(runner.segments.find((s) => s.seq === piece.seq).contentStart)) : undefined;
-    send(res, 200, { ...piece, at, url: `${base}/${pieceName(piece)}/index.m3u8`, next: `${base}/open?after=${piece.seq}&format=${piece.format}` });
+    send(res, 200, { ...piece, at, url: `${base}/${pieceName({ ...piece, join: !nextOf(req) })}/index.m3u8`, next: `${base}/open?after=${piece.seq}&format=${piece.format}` });
   };
   const nextOf = (req) => {
     const q = new URL(req.url, 'http://local').searchParams;
@@ -309,7 +310,7 @@ export function registerAddon(router) {
       if (store.getSettings().oneStreamPerIp) stopReplays({ ip });
     }
     const { channel, runner } = await liveRunner(id, ip);
-    await sendPiece(res, runner, ip, `/app/live/${channel.id}`, next || {});
+    await sendPiece(req, res, runner, `/app/live/${channel.id}`, next || {});
   });
   router.get('/app/live/:id/:piece/index.m3u8', (req, res, { id, piece }) => {
     watching(req, id);
@@ -329,12 +330,12 @@ export function registerAddon(router) {
     const got = await catchUp(req, id);
     if (!got) return send(res, 200, '');
     const first = got.replay.segments[got.replay.view.first];
-    await sendPiece(res, got.replay, clientIp(req), `/app/replay/${got.key}`, { after: first.seq - 1, format: null });
+    await sendPiece(req, res, got.replay, `/app/replay/${got.key}`, { after: first.seq - 1, format: null });
   });
   router.get('/app/replay/:key/open', async (req, res, { key }) => {
     const next = nextOf(req);
     if (!next) throw new HttpError(400, 'after and format are needed');
-    await sendPiece(res, replayOf(req, key), clientIp(req), `/app/replay/${key}`, next);
+    await sendPiece(req, res, replayOf(req, key), `/app/replay/${key}`, next);
   });
   router.get('/app/replay/:key/:piece/index.m3u8', (req, res, { key, piece }) => {
     const channel = store.getChannel(replayOf(req, key).channelId);

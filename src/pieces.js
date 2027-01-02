@@ -11,6 +11,8 @@ const JOIN_SECONDS = 25; // a player tuning in starts at least this far before t
 // piece first lists one segment, which leaves the beginning as the only place to start, and the rest a moment later.
 const OPENING_SECONDS = 1; // a first segment shorter than this is too little to start on, and no loss to skip
 const OPENING_MS = 1000;
+const READY_SECONDS = 4; // Samsung's player loads this much before it starts, so a first segment this long starts at once
+const MIN_JOIN_SECONDS = 22; // worth starting a little later for
 const LOW_SECONDS = 20; // while a piece lists less than this, players are told to look for more often
 const MAX_OPENINGS = 50;
 
@@ -40,7 +42,12 @@ export function findPiece(runner, { after = null, format = null } = {}) {
     const last = segments[count - 1];
     if (!last) return null;
     const join = last.contentStart + last.duration - JOIN_SECONDS;
-    i = segments.findLastIndex((s) => !s.deleted && s.contentStart <= join);
+    // Where publishing is due to have got to: just after tuning in, less than that has been made yet.
+    const due = runner.timeBase == null ? 0 : (Date.now() - runner.timeBase) / 1000 + 30;
+    const edge = Math.max(due, last.contentStart + last.duration);
+    i = segments.findLastIndex((s, n) => n < count && !s.deleted && s.duration >= READY_SECONDS &&
+      s.contentStart <= edge - MIN_JOIN_SECONDS && s.contentStart > edge - MIN_JOIN_SECONDS - 15);
+    if (i < 0) i = segments.findLastIndex((s) => !s.deleted && s.contentStart <= join);
     if (i < 0) i = segments.findIndex((s) => !s.deleted);
   }
   return i >= 0 && i < count ? { seq: segments[i].seq, format: formatOf(runner, segments[i]) } : null;
@@ -53,12 +60,12 @@ export function isLastPiece(runner, { after, format }) {
   return !runner.segments.slice(0, limit).some((s) => s.seq > after && formatOf(runner, s) !== format);
 }
 
-/** A name for a piece in links: where it starts, its format, and a part that makes each opening its own. */
-export const pieceName = ({ seq, format }) => `${seq}-${format}-${crypto.randomBytes(4).toString('hex')}`;
+/** A name for a piece in links: where it starts, its format, a part that makes each opening its own, and whether it's for tuning in. */
+export const pieceName = ({ seq, format, join }) => `${seq}-${format}-${crypto.randomBytes(4).toString('hex')}${join ? 'j' : ''}`;
 
 export function parsePiece(name) {
-  const [, seq, format] = /^(\d+)-(\w+)-[0-9a-f]{8}$/.exec(name) || [];
-  return format ? { seq: Number(seq), format } : null;
+  const [, seq, format, join] = /^(\d+)-(\w+)-[0-9a-f]{8}(j?)$/.exec(name) || [];
+  return format ? { seq: Number(seq), format, join: !!join } : null;
 }
 
 /** The piece's playlist. `link` turns a segment into its address. Null when nothing of it is left. */
@@ -84,9 +91,13 @@ export function piecePlaylist(runner, name, link, kind = 'video', now = Date.now
   }
   const opening = now - openings.get(name) < OPENING_MS;
   if (opening) {
+    // Tuning in needn't start at an exact moment. So when the first segment is too short to start on, enough is listed
+    // after it: the player skips the first and has the rest, where it would otherwise wait to look again.
+    const { duration } = segments[first];
+    const wanted = piece.join && duration < READY_SECONDS ? duration + READY_SECONDS : OPENING_SECONDS;
     let seconds = 0;
     let n = first;
-    while (n < shown && seconds < OPENING_SECONDS) seconds += segments[n++].duration;
+    while (n < shown && seconds < wanted) seconds += segments[n++].duration;
     shown = n;
   }
 
