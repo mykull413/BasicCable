@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { config } from './config.js';
+import { fastUrl } from './fastopen.js';
 
 export function headerArgs(headers) {
   if (!headers || !Object.keys(headers).length) return [];
@@ -33,7 +34,7 @@ export function mediaDuration(format, streams) {
 /** ffprobe a remote file: duration plus its tracks. Also our "does this debrid link work" check. */
 export function probe(url, headers) {
   return new Promise((resolve) => {
-    const args = ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-rw_timeout', '20000000', ...headerArgs(headers), url];
+    const args = ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-rw_timeout', '20000000', ...headerArgs(headers), fastUrl(url, headers, { check: true })];
     execFile(config.ffprobe, args, { timeout: 30000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
       if (err) return resolve(null);
       try {

@@ -11,6 +11,8 @@ const JOIN_SECONDS = 25; // a player tuning in starts at least this far before t
 // piece first lists one segment, which leaves the beginning as the only place to start, and the rest a moment later.
 const OPENING_SECONDS = 1; // a first segment shorter than this is too little to start on, and no loss to skip
 const OPENING_MS = 1000;
+const READY_SECONDS = 4; // Samsung's player loads this much before it starts, so a first segment this long starts at once
+const MIN_JOIN_SECONDS = 22; // worth starting a little later for
 const LOW_SECONDS = 20; // while a piece lists less than this, players are told to look for more often
 const MAX_OPENINGS = 50;
 
@@ -40,7 +42,12 @@ export function findPiece(runner, { after = null, format = null } = {}) {
     const last = segments[count - 1];
     if (!last) return null;
     const join = last.contentStart + last.duration - JOIN_SECONDS;
-    i = segments.findLastIndex((s) => !s.deleted && s.contentStart <= join);
+    // Where publishing is due to have got to: just after tuning in, less than that has been made yet.
+    const due = runner.timeBase == null ? 0 : (Date.now() - runner.timeBase) / 1000 + 30;
+    const edge = Math.max(due, last.contentStart + last.duration);
+    i = segments.findLastIndex((s, n) => n < count && !s.deleted && s.duration >= READY_SECONDS &&
+      s.contentStart <= edge - MIN_JOIN_SECONDS && s.contentStart > edge - MIN_JOIN_SECONDS - 15);
+    if (i < 0) i = segments.findLastIndex((s) => !s.deleted && s.contentStart <= join);
     if (i < 0) i = segments.findIndex((s) => !s.deleted);
   }
   return i >= 0 && i < count ? { seq: segments[i].seq, format: formatOf(runner, segments[i]) } : null;

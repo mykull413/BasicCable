@@ -9,6 +9,7 @@ import { buildChannel, itemLabel, retimeFrom, replaceItem } from './scheduler.js
 import { subtitlePlan, subtitlesOwnInput, burnFilter } from './subtitles.js';
 import { UP_NEXT_SECONDS, upNextFont, upNextText, upNextFilter } from './upnext.js';
 import { videoFormat } from './pieces.js';
+import { fastUrl } from './fastopen.js';
 import { perBreak, clipsFor, pickBreak, readyFile } from './commercials.js';
 import { utilityOf, renderUtilityFrame } from './utilities.js';
 import { pickTrack, trackPath, trackLabel } from './music.js';
@@ -38,6 +39,7 @@ const LONG_SEGMENT_SECONDS = 12;
 // So copied video is cut at nearly every keyframe. Aiming for SEGMENT_SECONDS passes over a keyframe that comes just
 // short of it, and with the next one 10s on (x264's usual most) that made a segment long enough to re-encode for.
 const COPY_SEGMENT_SECONDS = 2;
+const FIRST_LOOK_MS = 100; // how often to look for the first video while someone waits for it
 const FIRST_SEGMENTS_MS = 1500; // a short first segment waits this long at most for the next ones
 // How far ahead of the wall clock a live overlay (the plane radar's planes) is drawn: enough for a segment or
 // two of cushion, little enough that the planes are where they are.
@@ -779,7 +781,7 @@ export class ChannelRunner {
     if (offset > 1) input.push('-ss', offset.toFixed(2));
     input.push('-readrate', '1');
     if (this.capsBurst) input.push('-readrate_initial_burst', String(Math.round(burst)));
-    input.push('-i', cand.url);
+    input.push('-i', fastUrl(cand.url, cand.headers, { offset }));
     const ownSubs = subtitlesOwnInput(info, subs);
     const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', ...input, ...(ownSubs ? input : []), '-t', limit.toFixed(2)];
     if (subs?.delivery === 'burn') {
@@ -934,9 +936,14 @@ export class ChannelRunner {
           proc.kill('SIGKILL');
         }
       }, 1000);
+      const look = setInterval(() => {
+        ingest();
+        if (this.contentTotal >= SEGMENT_SECONDS) clearInterval(look);
+      }, FIRST_LOOK_MS);
       proc.on('error', (e) => { stderr += e.message; });
       proc.on('close', (code) => {
         clearInterval(poll);
+        clearInterval(look);
         ingest();
         if (this.proc === proc) this.proc = null;
         if (longSegment) {
