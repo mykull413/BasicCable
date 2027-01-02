@@ -117,7 +117,7 @@ test('a piece first lists only its opening, each time it is opened', () => {
 
 test('tuning in starts close to the newest video; old segments drop off the front', () => {
   const r = channel(['hevc', 'h264'], 20, 30);
-  assert.deepEqual(findPiece(r), { seq: 27, format: 'h264' });
+  assert.deepEqual(findPiece(r), { seq: 23, format: 'h264' });
   for (const s of r.segments.slice(0, 22)) s.deleted = true;
   const text = list(r, pieceName({ seq: 20, format: 'h264' }));
   assert.match(text, /MEDIA-SEQUENCE:22\n#EXT-X-DISCONTINUITY-SEQUENCE:1\n/);
@@ -193,4 +193,39 @@ test('live and catch-up in pieces: H.265 to its end, then H.264 from its first p
   assert.equal((await json(two.body.next)).status, 404, 'tuning in ended the catch-up stream');
   assert.equal((await json('/app/live/999/open')).status, 404);
   assert.equal((await json(`/app/live/${c.id}/open?after=x`)).status, 400);
+});
+
+test('a player always has 5 seconds of video to spare after tuning in or a format change, with segments as uneven as real ones', () => {
+  // A real copied show. Players look again once the target duration is over, and a live channel publishes 30s ahead.
+  const real = [6.673, 2.461, 5.881, 1.919, 2.502, 4.421, 8.383, 2.92, 1.585, 1.501, 1.877, 1.126, 1.335, 1.794, 2.168, 1.043, 1.502, 2.335, 3.254, 1.668, 1.627, 1.292, 1.711, 1.084, 2.586];
+  const r = { segments: [], programs: new Map([[1, { format: 'hevc10' }], [2, { format: 'h264' }]]) };
+  let content = 0;
+  [1, 2].forEach((program) => [...real, ...real].forEach((duration, index) => {
+    r.segments.push({ name: `p${program}_${index}.ts`, duration, program, index, seq: r.segments.length, disc: program === 2 && index === 0, contentStart: content });
+    content += duration;
+  }));
+  /** Watches from `at` seconds into the channel; returns the least video it ever had left, and when its piece ended. */
+  const watch = (at, opts) => {
+    let t = at;
+    r.visibleCount = () => r.segments.filter((s) => s.contentStart <= t + 30).length;
+    const name = pieceName(findPiece(r, opts));
+    let least = Infinity;
+    let opened = false;
+    for (;;) {
+      const text = piecePlaylist(r, name, (s) => s.name, 'video', t * 1000);
+      const loaded = [...text.matchAll(/EXTINF:([\d.]+)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+      if (text.includes('ENDLIST')) return { least, ended: at + loaded };
+      const wait = Number(/TARGETDURATION:(\d+)/.exec(text)[1]);
+      t += wait;
+      if (opened) least = Math.min(least, loaded - (t - at)); // (it doesn't start on the opening alone if that's short)
+      opened = true;
+      if (t + 30 > content) return { least }; // the end of what was made for this test
+    }
+  };
+  for (let at = 0; at < 40; at += 1.7) {
+    const tunedIn = watch(at, {});
+    assert.ok(tunedIn.least > 5, `tuned in at ${at}s: ${tunedIn.least}s left`);
+    const next = watch(tunedIn.ended + 1, { after: 0, format: 'hevc10' });
+    assert.ok(next.least > 5 && next.least < Infinity, `format change after tuning in at ${at}s: ${next.least}s left`);
+  }
 });
