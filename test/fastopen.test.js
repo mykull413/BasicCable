@@ -80,6 +80,21 @@ test('a reader that wants more than was kept gets it', async () => {
   assert.deepEqual((await read(fastUrl(url, null, { offset: 600 }), 0, 3 * MB)).data, body.subarray(0, 3 * MB));
 });
 
+test('of two kept parts that overlap, the one that goes on furthest is used', async () => {
+  const url = `${base}/overlap`; // ffmpeg reads a little from the start, then again from just after the header, much further
+  const check = fastUrl(url, null, { check: true });
+  await read(check, 0, 1000);
+  await sleep(200);
+  await read(check, 900, 1000); // from what was kept; then on from there, as a file that takes long to recognize
+  await read(check, 500000, 4 * MB);
+  await sleep(300);
+  asked = [];
+  const play = fastUrl(url, null, { offset: 600 });
+  assert.deepEqual((await read(play, 0, 3 * MB)).data, body.subarray(0, 3 * MB));
+  assert.deepEqual((await read(play, 7000, 3 * MB)).data, body.subarray(7000, 7000 + 3 * MB));
+  assert.deepEqual(asked, [], 'nothing was asked for again');
+});
+
 test('checking a file really checks it, and trouble is passed on', async () => {
   const url = `${base}/gone`;
   await read(fastUrl(url, null, { check: true }), 0, 1000);

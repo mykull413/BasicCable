@@ -49,6 +49,18 @@ function keep(f, from, data) {
   }
 }
 
+/** What was kept of the file from `from` on: one or more parts that follow on from each other, or overlap. */
+function kept(f, from) {
+  const chunks = [];
+  for (let at = from; ;) {
+    let best = null;
+    for (const p of f.parts) if (at >= p.from && at < p.from + p.data.length && !(best && best.from + best.data.length >= p.from + p.data.length)) best = p;
+    if (!best) return { chunks, end: at };
+    chunks.push(best.data.subarray(at - best.from));
+    at = best.from + best.data.length;
+  }
+}
+
 /** Passes on the file from `from`, keeping what goes by. */
 async function relay(f, from, res, answered = false) {
   const stop = new AbortController();
@@ -87,7 +99,7 @@ async function relay(f, from, res, answered = false) {
       if (res.headersSent) res.destroy(); else toFile(f, res);
     }
   } finally {
-    const edge = from < HEAD_BYTES || from > f.size - TAIL_BYTES;
+    const edge = answered || from < HEAD_BYTES || from > f.size - TAIL_BYTES; // answered: it goes on from a kept part
     if (edge) keep(f, from, Buffer.concat(chunks));
     if (finish) widen(f, from);
   }
@@ -115,11 +127,10 @@ const server = http.createServer((req, res) => {
   const f = files.get(req.url.slice(1));
   if (!f) return res.writeHead(404).end();
   const from = Number(/^bytes=(\d+)-/.exec(req.headers.range || '')?.[1] || 0);
-  const part = f.size && f.parts.find((p) => from >= p.from && from < p.from + p.data.length);
-  if (part) {
+  const { chunks, end } = kept(f, from);
+  if (f.size && end > from) {
     begin(f, from, res);
-    const end = part.from + part.data.length;
-    res.write(part.data.subarray(from - part.from));
+    for (const chunk of chunks) res.write(chunk);
     if (end >= f.size) return res.end();
     const more = setTimeout(() => { relay(f, end, res, true); }, MORE_MS);
     return res.on('close', () => clearTimeout(more));
