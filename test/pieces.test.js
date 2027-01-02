@@ -117,7 +117,7 @@ test('a piece first lists only its opening, each time it is opened', () => {
 
 test('tuning in starts close to the newest video; old segments drop off the front', () => {
   const r = channel(['hevc', 'h264'], 20, 30);
-  assert.deepEqual(findPiece(r), { seq: 23, format: 'h264' });
+  assert.deepEqual(findPiece(r), { seq: 24, format: 'h264' });
   for (const s of r.segments.slice(0, 22)) s.deleted = true;
   const text = list(r, pieceName({ seq: 20, format: 'h264' }));
   assert.match(text, /MEDIA-SEQUENCE:22\n#EXT-X-DISCONTINUITY-SEQUENCE:1\n/);

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config, log } from './config.js';
 import { Router, send, serveStatic, authorize, clientIp, sameOrigin, trustedHost, HttpError } from './http.js';
+import { startFastOpen } from './fastopen.js';
 import { registerAddon } from './addon.js';
 import { registerApi } from './api.js';
 import { startScheduler } from './scheduler.js';
@@ -105,6 +106,7 @@ const server = http.createServer((req, res) => {
   });
 });
 
+await startFastOpen();
 server.listen(config.port, config.host, async () => {
   const caps = await ffmpegCaps();
   log.info(`Basic Cable listening on http://${config.host}:${config.port}`);
