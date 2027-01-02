@@ -753,9 +753,11 @@ export class ChannelRunner {
     const opts = channel.options || {};
     const audioIdx = pickAudio(info.audio, opts.audioLanguage);
     const input = [...headerArgs(cand.headers)];
-    // A read that hangs for 20s counts as a network error, so ffmpeg reconnects instead of waiting forever.
-    input.push('-rw_timeout', '20000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1',
-      '-reconnect_on_http_error', '5xx', '-reconnect_delay_max', '5');
+    // A source that goes silent for 5s counts as a network error, so ffmpeg reconnects instead of waiting: debrid
+    // services now and then accept a request and then send nothing, and a second one is answered at once. It keeps
+    // trying for about a minute.
+    input.push('-rw_timeout', '5000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1',
+      '-reconnect_on_http_error', '5xx', '-reconnect_delay_max', '16');
     if (offset > 1) input.push('-ss', offset.toFixed(2));
     input.push('-readrate', '1');
     if (this.capsBurst) input.push('-readrate_initial_burst', String(Math.round(burst)));
