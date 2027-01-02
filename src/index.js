@@ -45,7 +45,7 @@ async function handle(req, res) {
   try { pathname = new URL(req.url, 'http://local').pathname; } catch { return send(res, 400, { error: 'Bad request' }); } // "GET //"
   // Log what clients ask for (Stremio, IPTV players), but not segment/health/UI noise unless it went wrong,
   // so a player hitting a missing segment or a refused request shows up.
-  const noisy = /^\/(live\/[^/]+\/(p\d|sub\/|video\.m3u8|subs\.m3u8)|replay\/|health|api\/|app\.js|style\.css|icon\.svg|logo\/)/.test(pathname) || pathname === '/';
+  const noisy = /^\/(live\/[^/]+\/(p\d|sub\/|video\.m3u8|subs\.m3u8)|replay\/|app\/(live|replay)\/[^/]+\/\d|health|api\/|app\.js|style\.css|icon\.svg|logo\/)/.test(pathname) || pathname === '/';
   const t0 = Date.now();
   res.on('finish', () => {
     if (noisy && res.statusCode < 400) return;

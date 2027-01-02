@@ -5,6 +5,7 @@ import { send, sendFile, baseUrl, clientIp, HttpError } from './http.js';
 import { itemLabel } from './scheduler.js';
 import { getRunner, peekRunner, tuneIn, mayWatch, skipToNext } from './playout.js';
 import { CATCHUP_DAYS, openReplay, parseTime, peekReplay, replayKey, stopReplays } from './replay.js';
+import { findPiece, isLastPiece, parsePiece, pieceName, piecePlaylist } from './pieces.js';
 import { findStreams } from './picker.js';
 import { preparedFor } from './prefetch.js';
 import { artUrl, artFile, ensureArt } from './art.js';
@@ -227,7 +228,7 @@ export function registerAddon(router) {
   // --- catch-up (see replay.js): the channel from a moment in the past. Players fill in the `catchup-source` link
   // from the playlist below for every rewind and "start over"; what they get back is a stream of their own.
   const VTT = { 'content-type': 'text/vtt; charset=utf-8', 'cache-control': 'max-age=60' };
-  router.get('/catchup/:id/index.m3u8', async (req, res, { id }) => {
+  const catchUp = async (req, id) => {
     const channel = store.getChannel(id);
     if (!store.getSettings().catchup) throw new HttpError(404, 'Catch-up is turned off');
     if (!channel || !channel.enabled) throw new HttpError(404, 'No such channel');
@@ -235,7 +236,7 @@ export function registerAddon(router) {
     const q = new URL(req.url, 'http://local').searchParams;
     const at = parseTime(q.get('start'));
     if (at == null) throw new HttpError(400, 'start must be a time, in seconds since 1970');
-    if (req.method === 'HEAD') return send(res, 200, '', M3U8); // a player checking the link: nothing to start yet
+    if (req.method === 'HEAD') return null; // a player checking the link: nothing to start yet
     const replay = await openReplay(clientIp(req), channel.id, at, parseTime(q.get('end')));
     if (!replay) throw new HttpError(404, 'The guide does not go back that far');
     const key = replayKey(replay);
@@ -243,7 +244,11 @@ export function registerAddon(router) {
     const ready = await replay.waitReady();
     if (replay.stopped) throw new HttpError(409, 'This device has asked for something else since');
     if (!ready) throw new HttpError(503, replay.status.message || 'Still getting the stream ready, try again');
-    send(res, 200, masterPlaylist(channel, `/replay/${key}/`), M3U8);
+    return { channel, replay, key };
+  };
+  router.get('/catchup/:id/index.m3u8', async (req, res, { id }) => {
+    const got = await catchUp(req, id);
+    send(res, 200, got ? masterPlaylist(got.channel, `/replay/${got.key}/`) : '', M3U8);
   });
   const replayOf = (req, key, opts) => {
     const replay = peekReplay(key, opts);
@@ -260,6 +265,81 @@ export function registerAddon(router) {
     const file = replayOf(req, key, { anyView: true }).segmentPath(segment);
     if (!file) throw new HttpError(404, 'Segment gone');
     sendSegment(req, res, file);
+  });
+
+  // --- the same live and catch-up streams in pieces that each hold one video format (see pieces.js), for Basic Cable's
+  // own Samsung app. `open` answers with the address of a piece and of the `next` request, for when that piece ends.
+  const PIECE_WAIT_MS = 15000;
+  const sendPiece = async (res, runner, ip, base, opts) => {
+    const until = Date.now() + PIECE_WAIT_MS;
+    let piece;
+    while (!(piece = findPiece(runner, opts)) && !runner.stopped && Date.now() < until) {
+      if (opts.after != null && isLastPiece(runner, opts)) throw new HttpError(404, 'Nothing comes after this');
+      runner.touch(ip);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    if (!piece) throw new HttpError(503, 'The next show isn’t ready yet, try again');
+    // `at`: the moment in the guide (ms) this piece starts at, in catch-up.
+    const at = runner.timeAt ? Math.round(runner.timeAt(runner.segments.find((s) => s.seq === piece.seq).contentStart)) : undefined;
+    send(res, 200, { ...piece, at, url: `${base}/${pieceName(piece)}/index.m3u8`, next: `${base}/open?after=${piece.seq}&format=${piece.format}` });
+  };
+  const nextOf = (req) => {
+    const q = new URL(req.url, 'http://local').searchParams;
+    if (!q.has('after')) return null;
+    const after = Number(q.get('after'));
+    if (!Number.isInteger(after) || !q.get('format')) throw new HttpError(400, 'after and format belong together');
+    return { after, format: q.get('format') };
+  };
+  const sendPiecePlaylist = (res, runner, name, link, kind) => {
+    const text = piecePlaylist(runner, name, link, kind);
+    if (!text) throw new HttpError(404, 'This piece is gone');
+    send(res, 200, text, M3U8);
+  };
+  const linkIn = (folder) => (s, kind) => `${folder}/${kind === 'subs' ? `sub/p${s.program}_${s.index}.vtt` : s.name}`;
+  // POST, though it changes nothing: a Basic Cable without this address answers a GET with a password prompt on the TV.
+  router.post('/app/info', (req, res) => send(res, 200, { pieces: 1, catchup: !!store.getSettings().catchup }));
+  router.get('/app/live/:id/open', async (req, res, { id }) => {
+    const next = nextOf(req);
+    const ip = next ? watching(req, id) : clientIp(req);
+    if (!next) {
+      const channel = store.getChannel(id);
+      if (!channel || !channel.enabled) throw new HttpError(404, 'No such channel');
+      await getRunner(channel.id);
+      tuneIn(ip, channel.id);
+      if (store.getSettings().oneStreamPerIp) stopReplays({ ip });
+    }
+    const { channel, runner } = await liveRunner(id, ip);
+    await sendPiece(res, runner, ip, `/app/live/${channel.id}`, next || {});
+  });
+  router.get('/app/live/:id/:piece/index.m3u8', (req, res, { id, piece }) => {
+    watching(req, id);
+    const channel = store.getChannel(id);
+    if (!channel || !parsePiece(piece)) throw new HttpError(404, 'No such piece');
+    send(res, 200, masterPlaylist(channel), M3U8);
+  });
+  for (const kind of ['video', 'subs']) {
+    router.get(`/app/live/:id/:piece/${kind}.m3u8`, async (req, res, { id, piece }) => {
+      const { runner } = await liveRunner(id, watching(req, id));
+      sendPiecePlaylist(res, runner, piece, linkIn(`/live/${Number(id)}`), kind);
+    });
+    router.get(`/app/replay/:key/:piece/${kind}.m3u8`, (req, res, { key, piece }) =>
+      sendPiecePlaylist(res, replayOf(req, key), piece, linkIn(`/replay/${key}`), kind));
+  }
+  router.get('/app/catchup/:id/open', async (req, res, { id }) => {
+    const got = await catchUp(req, id);
+    if (!got) return send(res, 200, '');
+    const first = got.replay.segments[got.replay.view.first];
+    await sendPiece(res, got.replay, clientIp(req), `/app/replay/${got.key}`, { after: first.seq - 1, format: null });
+  });
+  router.get('/app/replay/:key/open', async (req, res, { key }) => {
+    const next = nextOf(req);
+    if (!next) throw new HttpError(400, 'after and format are needed');
+    await sendPiece(res, replayOf(req, key), clientIp(req), `/app/replay/${key}`, next);
+  });
+  router.get('/app/replay/:key/:piece/index.m3u8', (req, res, { key, piece }) => {
+    const channel = store.getChannel(replayOf(req, key).channelId);
+    if (!channel || !parsePiece(piece)) throw new HttpError(404, 'No such piece');
+    send(res, 200, masterPlaylist(channel), M3U8);
   });
 
   // "Start over": redirect straight to the best debrid link for that guide item.
