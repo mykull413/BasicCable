@@ -116,7 +116,8 @@ test('copied H.265 loses its Dolby Vision data on channels that prefer HDR10, an
   assert.deepEqual(copyFilter({ codec_name: 'hevc' }, true), drop, 'the file does not have to say so');
   assert.deepEqual(copyFilter(dv(5), true), keep, 'no HDR10 picture underneath');
   assert.deepEqual(copyFilter(dv(8), false), keep);
-  assert.deepEqual(copyFilter({ codec_name: 'h264' }, true), []);
+  assert.deepEqual(copyFilter({ codec_name: 'h264' }, true), ['-bsf:v', 'h264_mp4toannexb,dump_extra=freq=keyframe']);
+  assert.deepEqual(copyFilter({ codec_name: 'mpeg4' }, true), []);
   const r = Object.create(ChannelRunner.prototype);
   const args = (options, opts) => r.mainArgs({ url: 'http://x/y' }, { video: dv(8), audio: [] }, { options }, 0, 60, null, opts).join(' ');
   assert.match(args({ preferHdr10: true }), /-c:v copy -bsf:v filter_units=remove_types=62-63/);
@@ -154,6 +155,24 @@ test('copied H.265 whose decoder settings change along the way still shows the s
     ff('-y', '-i', 'both.mkv', '-map', '0:v:0', '-c:v', 'copy', ...copyFilter({ codec_name: 'hevc' }, !allow), '-f', 'mpegts', 'out.ts');
     assert.deepEqual(frames('out.ts'), source);
     assert.equal(settings('out.ts'), 6, 'the settings are not repeated');
+  }
+});
+
+test('a player can start on any segment of copied H.264, also from an open-GOP file', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
+  const { copyFilter } = await import('../src/playout.js');
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'st-h264-'));
+  const ff = (...args) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd, encoding: 'utf8' });
+  const frames = (file) => ff('-i', file, '-map', '0:v', '-f', 'framemd5', '-').split('\n').filter((l) => l.startsWith('0,')).map((l) => l.split(',').pop());
+  for (const [gop, file] of [['open-gop=1', 'open.mkv'], ['open-gop=1', 'open.mp4'], ['open-gop=1', 'open.ts'], ['open-gop=0', 'closed.mkv']]) {
+    ff('-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=24:duration=16', '-c:v', 'libx264', '-bf', '3', '-g', '48', '-sc_threshold', '0', '-x264-params', gop, '-pix_fmt', 'yuv420p', file);
+    ff('-i', file, '-c:v', 'copy', ...copyFilter({ codec_name: 'h264' }, false), '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0', '-hls_segment_filename', 's%d.ts', 'list.m3u8');
+    const segments = fs.readFileSync(path.join(cwd, 'list.m3u8'), 'utf8').split('\n').filter((l) => l.endsWith('.ts'));
+    assert.ok(segments.length >= 6, `${file}: ${segments.length} segments`);
+    for (const name of segments) {
+      const size = execFileSync('ffprobe', ['-v', 'quiet', '-select_streams', 'v', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', name], { cwd, encoding: 'utf8' }).trim().split(/\s+/)[0];
+      assert.equal(size, '320,180', `${file} ${name}`);
+    }
+    assert.deepEqual(frames('list.m3u8'), frames(file), `${file}: the picture itself is the same`);
   }
 });
 
