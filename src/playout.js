@@ -121,14 +121,18 @@ function pickAudio(audio, lang) {
 // Channel runner: one ffmpeg chain per channel, shared by every viewer
 
 /**
- * ffmpeg arguments that clean up H.265 video that's copied. Without a filter, ffmpeg repeats the file's own decoder
- * settings after the ones the video carries at a keyframe; where those have changed since the file's start (x265 can
- * do that), the picture is garbage until the next keyframe. Any filter that rewrites the video stops that.
+ * ffmpeg arguments that clean up video that's copied.
+ * H.264: ffmpeg writes the decoder settings (SPS/PPS) at some keyframes only. In open-GOP files that's often just the
+ * first one, and a player that starts on a later segment then has no picture. This puts them at every keyframe.
+ * H.265: without a filter, ffmpeg repeats the file's own decoder settings after the ones the video carries at a
+ * keyframe; where those have changed since the file's start (x265 can do that), the picture is garbage until the next
+ * keyframe. Any filter that rewrites the video stops that.
  * With `noDolbyVision` (channels that prefer HDR10 and avoid Dolby Vision), this one also drops the Dolby Vision data
  * (unit types 62 and 63), leaving the HDR10 picture underneath. File names don't always say it's there.
  * A profile 5 file has no such picture, so it keeps its data.
  */
 export function copyFilter(video, noDolbyVision) {
+  if (video?.codec_name === 'h264') return ['-bsf:v', 'h264_mp4toannexb,dump_extra=freq=keyframe'];
   if (video?.codec_name !== 'hevc') return [];
   const dv = (video.side_data_list || []).find((d) => d.dv_profile != null);
   return ['-bsf:v', noDolbyVision && dv?.dv_profile !== 5 ? 'filter_units=remove_types=62-63' : 'hevc_metadata'];
