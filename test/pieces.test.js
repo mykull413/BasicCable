@@ -115,9 +115,18 @@ test('a piece first lists only its opening, each time it is opened', () => {
   }
 });
 
+test('tuning in lists enough to start on when the first segment is short; a format change lists just that one', () => {
+  const r = channel(['hevc'], 8);
+  for (const s of r.segments) Object.assign(s, { duration: 2, contentStart: s.seq * 2 });
+  const opening = (join) => names(piecePlaylist(r, pieceName({ seq: 2, format: 'hevc', join }), (s) => s.name)).length;
+  assert.deepEqual([opening(true), opening(false)], [3, 1]);
+  r.segments[2].duration = 5;
+  assert.equal(opening(true), 1, 'long enough by itself');
+});
+
 test('tuning in starts close to the newest video; old segments drop off the front', () => {
   const r = channel(['hevc', 'h264'], 20, 30);
-  assert.deepEqual(findPiece(r), { seq: 23, format: 'h264' });
+  assert.deepEqual(findPiece(r), { seq: 24, format: 'h264' });
   for (const s of r.segments.slice(0, 22)) s.deleted = true;
   const text = list(r, pieceName({ seq: 20, format: 'h264' }));
   assert.match(text, /MEDIA-SEQUENCE:22\n#EXT-X-DISCONTINUITY-SEQUENCE:1\n/);
