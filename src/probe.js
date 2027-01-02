@@ -30,6 +30,15 @@ export function mediaDuration(format, streams) {
   return total && total <= longest + 60 ? total : longest;
 }
 
+// The video formats MPEG-TS has a label for. ffmpeg writes any other (AV1, VP9) as private data, without an error:
+// players find only the sound.
+const COPIED = new Set(['h264', 'hevc', 'mpeg1video', 'mpeg2video', 'mpeg4', 'vc1']);
+
+/** Whether a file's video can go to players as it is, rather than re-encoded. */
+export function canCopy({ video }) {
+  return !video?.codec_name || COPIED.has(video.codec_name);
+}
+
 /** ffprobe a remote file: duration plus its tracks. Also our "does this debrid link work" check. */
 export function probe(url, headers) {
   return new Promise((resolve) => {

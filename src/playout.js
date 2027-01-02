@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { config, log, redact } from './config.js';
 import { store } from './db.js';
-import { headerArgs } from './probe.js';
+import { canCopy, headerArgs } from './probe.js';
 import { prepareStream, dropPrepared, skipUnplayable, preparedFor, fitGuideToFile, seedPrepared } from './prefetch.js';
 import { buildChannel, itemLabel, retimeFrom, replaceItem } from './scheduler.js';
 import { subtitlePlan, subtitlesOwnInput, burnFilter } from './subtitles.js';
@@ -375,7 +375,7 @@ export class ChannelRunner {
       // Each run goes by the guide as it is now: the slot may have been resized since the last one.
       item = store.get('SELECT * FROM epg WHERE id = ?', item.id) || item;
       const { cand, info } = prep;
-      if (longGop.has(cand.url)) transcode = true;
+      if (longGop.has(cand.url) || !canCopy(info)) transcode = true;
       // Normally the live position. After a mid-program drop, where it stopped (nothing gets skipped; the end is
       // trimmed instead). An item that starts early (the previous file ran short) plays from 0 and may run past
       // its slot until its scheduled end.
