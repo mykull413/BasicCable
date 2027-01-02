@@ -68,3 +68,9 @@ test('AV1, which players cannot find in MPEG-TS, is re-encoded', { skip: without
 test('VP9 as well', { skip: without('libvpx-vp9') }, async () => {
   assert.deepEqual(await play('vp9.webm', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus'), { starts: 1, video: 'h264,320' });
 });
+
+test('MPEG-4 (Xvid, DivX) is re-encoded from the start', { skip: without('mpeg4', 'libmp3lame') }, async () => {
+  const xvid = ['-c:v', 'mpeg4', '-bf', '2'];
+  assert.deepEqual(await play('xvid.avi', ...xvid, '-c:a', 'libmp3lame'), { starts: 1, video: 'h264,320' }, 'copying fails: no usable timestamps');
+  assert.deepEqual(await play('xvid.mp4', ...xvid, '-c:a', 'aac'), { starts: 1, video: 'h264,320' }, 'copied, only the first segment would be readable');
+});
