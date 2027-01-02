@@ -34,6 +34,7 @@ test('a request with an unreadable address is refused and the server stays up', 
     assert.match(await raw(port, 'GET //'), /^HTTP\/1\.1 400/);
     assert.match(await raw(port, 'GET http://[/'), /^HTTP\/1\.1 400/);
     assert.match(await raw(port, 'GET /health'), /^HTTP\/1\.1 200/);
+    assert.match(await raw(port, 'POST /app/info'), /^HTTP\/1\.1 200/, 'the TV app has no password to give');
     assert.equal(child.exitCode, null);
   } finally {
     child.kill();

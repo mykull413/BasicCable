@@ -8,6 +8,7 @@ import { prepareStream, dropPrepared, skipUnplayable, preparedFor, fitGuideToFil
 import { buildChannel, itemLabel, retimeFrom, replaceItem } from './scheduler.js';
 import { subtitlePlan, subtitlesOwnInput, burnFilter } from './subtitles.js';
 import { UP_NEXT_SECONDS, upNextFont, upNextText, upNextFilter } from './upnext.js';
+import { videoFormat } from './pieces.js';
 import { perBreak, clipsFor, pickBreak, readyFile } from './commercials.js';
 import { utilityOf, renderUtilityFrame } from './utilities.js';
 import { pickTrack, trackPath, trackLabel } from './music.js';
@@ -139,7 +140,7 @@ export class ChannelRunner {
     this.dir = path.join(config.hlsDir, `ch${this.channelId}-${tag}`);
     fs.mkdirSync(this.dir, { recursive: true });
     this.segments = []; // {name, duration, disc, seq, program, index}
-    this.programs = new Map(); // program number -> { vtt: bool }
+    this.programs = new Map(); // program number -> { vtt: bool, format: see pieces.js }
     this.nextSeq = 0;
     this.program = 0;
     // The channel's own timeline: contentTotal seconds of video produced so far, the first of which was due on
@@ -463,7 +464,7 @@ export class ChannelRunner {
       try {
         produced = await this.runFfmpeg(this.mainArgs(cand, info, channel, startAt, runLimit, subs,
           { transcode, burst: transcode || overlay || subs?.delivery === 'burn' ? this.encodeBurst(burst) : burst, overlay }),
-          { vtt: subs?.delivery === 'vtt', maxSegment: copying ? LONG_SEGMENT_SECONDS : 0,
+          { vtt: subs?.delivery === 'vtt', format: videoFormat(info.video, !transcode && !overlay && subs?.delivery !== 'burn'), maxSegment: copying ? LONG_SEGMENT_SECONDS : 0,
             mode: `${copying ? 'copying' : 're-encoding'} the video${subs?.delivery === 'vtt' ? `, subtitles ${ownSubs ? 'on their own connection' : 'in the same read'}` : ''}` });
       } finally {
         clearInterval(saver);
@@ -828,12 +829,12 @@ export class ChannelRunner {
   }
 
   /** Runs one ffmpeg program into its own HLS playlist and folds its segments into the channel playlist. */
-  runFfmpeg(inputArgs, { vtt = false, maxSegment = 0, env = null, mode = '', feed = null } = {}) {
+  runFfmpeg(inputArgs, { vtt = false, format = 'h264', maxSegment = 0, env = null, mode = '', feed = null } = {}) {
     const n = ++this.program;
     const spawnedAt = Date.now();
     // The trailing "_" matters: ffmpeg names WebVTT segments "<playlist name><index>.vtt", i.e. p3_0.vtt.
     const playlist = path.join(this.dir, `p${n}_.m3u8`);
-    this.programs.set(n, { vtt });
+    this.programs.set(n, { vtt, format });
     // With maxSegment, ffmpeg also reports its progress, so a segment that stays open too long can be told
     // apart from a hung source (ffmpeg keeps the open segment in memory, so its file doesn't grow).
     const args = [...(maxSegment ? ['-progress', 'pipe:2', '-stats_period', '1'] : []), ...inputArgs, '-output_ts_offset', this.contentTotal.toFixed(3),
