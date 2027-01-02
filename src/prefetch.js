@@ -4,7 +4,7 @@
 import { store } from './db.js';
 import { log } from './config.js';
 import { findStreams, forgetStream, probedResolution, reclassify } from './picker.js';
-import { probe } from './probe.js';
+import { canCopy, probe } from './probe.js';
 import { subtitlePlan, isEnglish } from './subtitles.js';
 import { likelyForeignAudio } from './languages.js';
 import { extendItem, replaceItem, retimeFrom, markUnplayable, isUnplayable, maxItemLength, itemLabel, contentMinutes } from './scheduler.js';
@@ -26,6 +26,12 @@ const sameTier = (a, b) => a.score.slice(0, 6).every((v, k) => v === b.score[k])
 // For the right language a release may be of another resolution, but not less sure to be the title, nor uncached.
 const canReplace = (b, a) => b.score[0] <= a.score[0] && b.score[1] >> 1 <= a.score[1] >> 1 && b.score[5] <= a.score[5];
 
+// Instead of a release that has to be re-encoded, one of a lower resolution will do, down to 720p, but not one that's less
+// sure to be the title, nor uncached. Those that say they are AV1 or VP9 aren't worth a probe then.
+const COPY_LOOKS = 3; // how many more releases to probe for it
+const canSpare = (b, a) => b.score[0] <= a.score[0] && b.score[1] <= a.score[1] && b.score[5] <= a.score[5] &&
+  (b.resolution || 0) >= Math.min(720, a.resolution || 0) && !/\b(av1|vp9)\b/i.test(b.label);
+
 const ready = new Map(); // `${channelId}|${video_id}` -> { at, cand, info } or { at, failed: true }
 const inflight = new Map(); // same key -> Promise while a lookup is running
 
@@ -41,7 +47,9 @@ const MAX_PROBES = 5; // releases probed for one program at most
  * The first candidate that probes, unless it has no English subtitles: then look a little further among
  * equally ranked releases for one that does, and keep the first if none has. A release whose file turns out to
  * be another resolution than its name says is ranked again as what it is. One that likely plays in another language
- * than the channel's only plays if a few more turn up nothing better. Null when none plays.
+ * than the channel's only plays if a few more turn up nothing better.
+ * One whose video can't be copied is used only when the next few can't be either: re-encoding is hard work and
+ * flattens HDR colours. But the right language matters more than that. Null when none plays.
  */
 export async function pickPlayable(candidates, item, channel, probeFn = probe) {
   const subs = channel.options?.subtitles || 'auto';
@@ -51,12 +59,17 @@ export async function pickPlayable(candidates, item, channel, probeFn = probe) {
   let looked = 0;
   let foreign = null; // the best release that plays, but likely in another language
   let heard = 0;
+  let heavy = null; // the best release that plays, but has to be re-encoded
+  let spared = 0;
   let opened = 0; // releases probed, whether they worked or not: a dead link can take half a minute
   let untried = 0;
   while (queue.length) {
     const cand = queue.shift();
     if (first && (looked >= SUBTITLE_LOOKS || !sameTier(cand, first.cand))) break;
-    if (!first && foreign) {
+    if (!first && heavy) {
+      if (spared >= COPY_LOOKS) break;
+      if (!canSpare(cand, heavy.cand)) continue;
+    } else if (!first && foreign) {
       if (heard >= LANGUAGE_LOOKS) break;
       if (!canReplace(cand, foreign.cand)) continue;
     }
@@ -88,11 +101,20 @@ export async function pickPlayable(candidates, item, channel, probeFn = probe) {
     const prepared = { at: Date.now(), cand, info };
     if (likelyForeignAudio(info.audio, cand.label, channel.options?.audioLanguage)) {
       if (foreign) heard++;
+      if (heavy) spared++;
       foreign ??= prepared;
+      continue;
+    }
+    if (!canCopy(info)) {
+      if (heavy) spared++;
+      heavy ??= prepared;
       continue;
     }
     if (foreign && !first) {
       log.info(`channel ${channel.number}: ${itemLabel(item)}: using a release more likely in the channel's language (${cand.label.slice(0, 80)})`);
+    }
+    if (heavy && !first) {
+      log.info(`channel ${channel.number}: ${itemLabel(item)}: using a release that needs no re-encoding (${cand.label.slice(0, 80)})`);
     }
     // Only a track tagged English counts: an unlabelled one in, say, a Russian release is likely Russian.
     const plan = subs !== 'off' && subtitlePlan(info.subtitles, subs);
@@ -103,13 +125,13 @@ export async function pickPlayable(candidates, item, channel, probeFn = probe) {
     if (first) log.info(`channel ${channel.number}: ${itemLabel(item)}: using a release with subtitles (${cand.label.slice(0, 80)})`);
     return prepared;
   }
-  if (!first && !foreign && untried) {
+  if (!first && !heavy && !foreign && untried) {
     // That says nothing about the rest: go on with those next time (the ones that failed are left out by then).
     const e = new Error(`${itemLabel(item)}: the first ${opened} releases would not open; trying the other ${untried} later`);
     e.othersMayPlay = true;
     throw e;
   }
-  return first || foreign;
+  return first || heavy || foreign;
 }
 
 /**

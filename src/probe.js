@@ -31,6 +31,16 @@ export function mediaDuration(format, streams) {
   return total && total <= longest + 60 ? total : longest;
 }
 
+// The video formats that can go into MPEG-TS as they are. ffmpeg writes those it has no label for there (AV1, VP9) as
+// private data, without an error: players find only the sound. MPEG-4 (old Xvid and DivX files) has one, but copying
+// it out of an AVI fails for want of timestamps, and out of other files leaves only the first segment readable.
+const COPIED = new Set(['h264', 'hevc', 'mpeg1video', 'mpeg2video', 'vc1']);
+
+/** Whether a file's video can go to players as it is, rather than re-encoded. */
+export function canCopy({ video }) {
+  return !video?.codec_name || COPIED.has(video.codec_name);
+}
+
 /** ffprobe a remote file: duration plus its tracks. Also our "does this debrid link work" check. */
 export function probe(url, headers) {
   return new Promise((resolve) => {

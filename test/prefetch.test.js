@@ -142,3 +142,40 @@ test('releases that all turned out to be another resolution are still used once 
   assert.equal(got.cand.url, 'fake0');
   assert.equal(asked, 5);
 });
+
+test('a release whose video would have to be re-encoded gives way to one that can be copied', async () => {
+  const pick = async (files, options = { subtitles: 'off' }) => {
+    const asked = [];
+    const list = files.map(([name, , resolution = 1080, uncached = 0], i) => ({ ...cand(name, [1, 0, resolution === 1080 ? 0 : 1, 0, 0, uncached, i]), resolution }));
+    const got = await pickPlayable(list, item, { ...channel, options }, async (url) => {
+      asked.push(url);
+      const [, codec] = files.find(([name]) => name === url);
+      return codec && { duration: 1700, video: { codec_name: codec }, audio: [], subtitles: codec === 'h264' ? [] : english };
+    });
+    return [got.cand.url, asked.length];
+  };
+  assert.deepEqual(await pick([['a', 'av1'], ['b', 'h264']]), ['b', 2]);
+  assert.deepEqual(await pick([['a', 'vp9'], ['b', 'hevc', 720]]), ['b', 2], 'also at 720p');
+  assert.deepEqual(await pick([['a', 'av1'], ['b', 'h264', 480]]), ['a', 1], 'not at a resolution much lower');
+  assert.deepEqual(await pick([['a', 'av1'], ['b', 'h264', 1080, 1]]), ['a', 1], 'nor one that is not cached');
+  assert.deepEqual(await pick([['a', 'av1'], ['b AV1', 'av1'], ['c.VP9.mkv', 'vp9'], ['d', 'h264']]), ['d', 2], 'others that say they are AV1 or VP9 are passed over');
+  assert.deepEqual(await pick([['a', 'av1'], ['b', null]]), ['a', 2], 'played when nothing else does');
+  assert.deepEqual(await pick([['a', 'av1'], ['b', 'av1'], ['c', 'av1'], ['d', 'av1'], ['e', 'h264']]), ['a', 4], 'three others are tried');
+  assert.deepEqual(await pick([['a', 'av1'], ['b', 'h264']], {}), ['b', 2], 'also when only the first has subtitles');
+  assert.deepEqual(await pick([['a', 'h264'], ['b', 'av1']], {}), ['a', 2], 'never picked for its subtitles');
+});
+
+test('the right language matters more than a release that needs no re-encoding', async () => {
+  const pick = async (...files) => {
+    const list = files.map(([name], i) => ({ ...cand(name, [1, 0, 0, 0, 0, 0, i]), resolution: 1080 }));
+    const got = await pickPlayable(list, item, { ...channel, options: { subtitles: 'off', audioLanguage: 'en' } }, async (url) => {
+      const [, codec, language] = files.find(([name]) => name === url);
+      return { duration: 1700, video: { codec_name: codec }, audio: [{ codec_name: 'aac', tags: { language } }], subtitles: [] };
+    });
+    return got.cand.url;
+  };
+  assert.equal(await pick(['a', 'av1', 'eng'], ['b', 'h264', 'rus']), 'a');
+  assert.equal(await pick(['a', 'h264', 'rus'], ['b', 'av1', 'eng']), 'b');
+  assert.equal(await pick(['a', 'av1', 'eng'], ['b', 'h264', 'rus'], ['c', 'h264', 'eng']), 'c');
+  assert.equal(await pick(['a', 'h264', 'rus'], ['b', 'av1', 'eng'], ['c', 'h264', 'eng']), 'c');
+});
