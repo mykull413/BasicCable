@@ -6,11 +6,12 @@
 
 import crypto from 'node:crypto';
 
-const JOIN_SECONDS = 12; // a player tuning in starts this far before the newest video, so it has something to load
+const JOIN_SECONDS = 25; // a player tuning in starts at least this far before the newest video, so it has plenty to load (30s is published ahead)
 // Samsung's player starts a growing playlist at its second segment or later, and ignores EXT-X-START (both tested). So a
 // piece first lists one segment, which leaves the beginning as the only place to start, and the rest a moment later.
 const OPENING_SECONDS = 1; // a first segment shorter than this is too little to start on, and no loss to skip
 const OPENING_MS = 1000;
+const LOW_SECONDS = 20; // while a piece lists less than this, players are told to look for more often
 const MAX_OPENINGS = 50;
 
 /** What a player has to be set up for. Copied video keeps its file's format; everything re-encoded is H.264. */
@@ -39,8 +40,8 @@ export function findPiece(runner, { after = null, format = null } = {}) {
     const last = segments[count - 1];
     if (!last) return null;
     const join = last.contentStart + last.duration - JOIN_SECONDS;
-    i = segments.findIndex((s) => !s.deleted && s.contentStart >= join);
-    if (i < 0) i = count - 1;
+    i = segments.findLastIndex((s) => !s.deleted && s.contentStart <= join);
+    if (i < 0) i = segments.findIndex((s) => !s.deleted);
   }
   return i >= 0 && i < count ? { seq: segments[i].seq, format: formatOf(runner, segments[i]) } : null;
 }
@@ -90,9 +91,10 @@ export function piecePlaylist(runner, name, link, kind = 'video', now = Date.now
   }
 
   // Players wait about this long before looking for more, so it's the piece's own longest segment, not the channel's.
-  // While only the opening is listed it's 2 seconds whatever the segment's length: with the real one, Samsung's player ran
-  // out of video before it looked again (tested).
-  const target = opening ? 2 : Math.ceil(Math.max(2, ...segments.slice(first, end).map((s) => s.duration - 0.49)));
+  // While there's little listed it's 2 seconds whatever the segments' length: with the real one, Samsung's player ran out
+  // of video before it looked again (tested).
+  const listed = segments.slice(first, shown).reduce((sum, s) => sum + s.duration, 0);
+  const target = opening || (!complete && listed < LOW_SECONDS) ? 2 : Math.ceil(Math.max(2, ...segments.slice(first, end).map((s) => s.duration - 0.49)));
   const out = ['#EXTM3U', '#EXT-X-VERSION:3', `#EXT-X-TARGETDURATION:${target}`, `#EXT-X-MEDIA-SEQUENCE:${segments[first].seq}`,
     `#EXT-X-DISCONTINUITY-SEQUENCE:${(runner.droppedDisc || 0) + segments.slice(0, first + 1).filter((s) => s.disc).length}`];
   for (let i = first; i < shown; i++) {
