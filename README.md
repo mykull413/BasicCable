@@ -115,7 +115,7 @@ The desktop, Android and Android TV apps accept plain `http://` LAN addresses. *
 ## Security
 
 - Set `ADMIN_PASSWORD`. Without it, anyone who can reach the port can change channels and settings and read your stream addon URLs, which usually contain your debrid key. Basic Cable logs a warning at startup when it listens on all interfaces with no password.
-- Some endpoints are always open, because Stremio and IPTV apps can't log in: the addon (`/manifest.json`, `/catalog`, `/meta`, `/stream`), the live streams (`/live`), `/catchup`, `/replay`, `/direct`, `/playlist.m3u`, `/epg.xml` and channel art. Anyone who can reach them can watch your channels, using your debrid account.
+- Some endpoints are always open, because Stremio and IPTV apps can't log in: the addon (`/manifest.json`, `/catalog`, `/meta`, `/stream`), the live streams (`/live`), `/catchup`, `/replay`, `/app`, `/direct`, `/playlist.m3u`, `/epg.xml` and channel art. Anyone who can reach them can watch your channels, using your debrid account.
 - After 10 wrong passwords in 15 minutes, an IP address is refused for 15 minutes, right password or not. Behind a reverse proxy, set `TRUST_PROXY=1` so this applies per viewer and not to the proxy as a whole.
 - The web UI's API and the MCP server refuse browser requests from pages Basic Cable didn't serve. Another website open in a browser on your network can't read or change anything. If a reverse proxy rewrites the `Host` header, set **Public URL** (or `BASE_URL`), or set `TRUST_PROXY=1` to use `X-Forwarded-Host`.
 - Without a password, the web UI's API also only answers when you reach it by IP address, a single-word host name, a home-network name (`.lan`, `.local`, `.home.arpa`, `.internal`...) or the Public URL / `BASE_URL`. If you use another domain name on your network, set `BASE_URL` to it, or set a password.
@@ -463,6 +463,7 @@ Every change reports what each title matched, along with the closest alternative
 | `/playlist.m3u` | M3U playlist for IPTV players |
 | `/epg.xml` | XMLTV guide |
 | `/live/<channel>/index.m3u8` | A channel's live stream |
+| `/app/...` | The live and catch-up streams in pieces that each hold one video format, for the Samsung app (see `src/pieces.js`) |
 | `/catchup/<channel>/index.m3u8?start=<time>` | The channel from a moment in the past (Unix time), when that's turned on |
 
 The Stremio stream list also has a **Start over** entry, which redirects to the debrid link for the current program, from the beginning. Use it if a player has trouble with the live HLS stream.
